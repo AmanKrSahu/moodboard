@@ -1,0 +1,193 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name          String
+  email         String       @unique
+  emailVerified Boolean      @default(false)
+  image         String?
+  createdAt     DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime     @updatedAt @db.Timestamptz(6)
+  sessions      Session[]
+  accounts      Account[]
+  collections   Collection[]
+  sources       Source[]
+  savedLinks    SavedLink[]
+  tags          Tag[]
+  tasks         Task[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  expiresAt DateTime @db.Timestamptz(6)
+  token     String   @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+  ipAddress String?
+  userAgent String?
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "session_user_id_idx")
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  accountId             String
+  providerId            String
+  userId                String    @db.Uuid
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime? @db.Timestamptz(6)
+  refreshTokenExpiresAt DateTime? @db.Timestamptz(6)
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(6)
+
+  @@index([userId], map: "account_user_id_idx")
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  identifier String
+  value      String
+  expiresAt  DateTime @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([identifier], map: "verification_identifier_idx")
+  @@map("verification")
+}
+
+enum SourceType {
+  video
+  post
+  reading
+}
+
+model Collection {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String      @map("user_id") @db.Uuid
+  name        String
+  description String?
+  icon        String?
+  color       String      @default("#6366F1")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  savedLinks  SavedLink[]
+
+  @@index([userId], map: "collections_user_id_idx")
+  @@map("collections")
+}
+
+model Source {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String      @map("user_id") @db.Uuid
+  name       String
+  sourceType SourceType? @map("source_type")
+  domains    String?
+  icon       String?
+  color      String      @default("#6366F1")
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  savedLinks SavedLink[]
+
+  @@unique([userId, name], map: "sources_user_name_unique")
+  @@index([userId], map: "sources_user_id_idx")
+  @@map("sources")
+}
+
+model SavedLink {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String     @map("user_id") @db.Uuid
+  collectionId String     @map("collection_id") @db.Uuid
+  sourceId     String?    @map("source_id") @db.Uuid
+  url          String
+  sourceType   SourceType @default(reading) @map("source_type")
+  platform     String     @default("web")
+  title        String?
+  description  String?
+  thumbnailUrl String?    @map("thumbnail_url")
+  notes        String?
+  isFavorite   Boolean    @default(false) @map("is_favorite")
+  isPinned     Boolean    @default(false) @map("is_pinned")
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Restrict)
+  source       Source?    @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  linkTags     LinkTag[]
+  tasks        Task[]
+
+  @@unique([userId, url], map: "saved_links_user_url_unique")
+  @@index([userId], map: "saved_links_user_id_idx")
+  @@index([collectionId], map: "saved_links_collection_id_idx")
+  @@index([sourceId], map: "saved_links_source_id_idx")
+  @@index([userId, collectionId, isPinned], map: "saved_links_user_col_pinned_idx")
+  @@index([userId, sourceType], map: "saved_links_user_source_type_idx")
+  @@index([userId, createdAt(sort: Desc)], map: "saved_links_user_created_at_idx")
+  @@index([userId, updatedAt(sort: Desc)], map: "saved_links_user_updated_at_idx")
+  @@map("saved_links")
+}
+
+model Tag {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  name      String
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  linkTags  LinkTag[]
+
+  @@index([userId], map: "tags_user_id_idx")
+  @@map("tags")
+}
+
+model LinkTag {
+  linkId String    @map("link_id") @db.Uuid
+  tagId  String    @map("tag_id") @db.Uuid
+  link   SavedLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  tag    Tag       @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([linkId, tagId])
+  @@index([tagId], map: "link_tags_tag_id_idx")
+  @@map("link_tags")
+}
+
+model Task {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String     @map("user_id") @db.Uuid
+  linkId      String?    @map("link_id") @db.Uuid
+  title       String
+  description String?
+  status      String     @default("todo")
+  priority    String     @default("medium")
+  dueDate     DateTime?  @map("due_date") @db.Timestamptz(6)
+  completedAt DateTime?  @map("completed_at") @db.Timestamptz(6)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  link        SavedLink? @relation(fields: [linkId], references: [id], onDelete: SetNull)
+
+  @@index([userId], map: "tasks_user_id_idx")
+  @@index([linkId], map: "tasks_link_id_idx")
+  @@index([userId, status], map: "tasks_user_status_idx")
+  @@index([userId, dueDate], map: "tasks_user_due_date_idx")
+  @@index([userId, createdAt(sort: Desc)], map: "tasks_user_created_at_idx")
+  @@map("tasks")
+}
