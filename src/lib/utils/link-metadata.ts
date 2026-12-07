@@ -1,0 +1,227 @@
+import { PRIVATE_HOST_PATTERNS } from '@/constants/sources.constant';
+import { normalizeSourceUrl, validateSafeImageUrl } from '@/lib/utils/source';
+
+export interface LinkMetadataPreview {
+  title: string | null;
+  description: string | null;
+  thumbnailUrl: string | null;
+}
+
+function isPublicHostname(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host.includes('.') || PRIVATE_HOST_PATTERNS.some(p => p.test(host))) {
+      return false;
+    }
+    if (
+      host === '0.0.0.0' ||
+      host.startsWith('169.254.') ||
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+      host.startsWith('[')
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&(amp|lt|gt|quot|apos|#39|nbsp);/gi, (_m, entity: string) => {
+      switch (entity.toLowerCase()) {
+        case 'amp':
+          return '&';
+        case 'lt':
+          return '<';
+        case 'gt':
+          return '>';
+        case 'quot':
+          return '"';
+        case 'apos':
+        case '#39':
+          return "'";
+        case 'nbsp':
+          return ' ';
+        default:
+          return '';
+      }
+    });
+}
+
+function cleanText(raw: string | null | undefined, maxLen: number): string | null {
+  if (!raw) return null;
+  const decoded = decodeHtmlEntities(raw).replace(/\s+/g, ' ').trim();
+  if (!decoded) return null;
+  return decoded.length > maxLen ? `${decoded.slice(0, maxLen - 1).trimEnd()}…` : decoded;
+}
+
+function parseMetaTagMap(html: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const metaRegex = /<meta\b([^>]*?)>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = metaRegex.exec(html)) !== null) {
+    const attrs = match[1];
+    const keyMatch = /\b(?:property|name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+    const valMatch = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+    const key = (keyMatch?.[1] ?? keyMatch?.[2] ?? keyMatch?.[3] ?? '').trim().toLowerCase();
+    const val = (valMatch?.[1] ?? valMatch?.[2] ?? valMatch?.[3] ?? '').trim();
+    if (key && val && !map.has(key)) {
+      map.set(key, val);
+    }
+  }
+
+  return map;
+}
+
+function resolveSafeThumbnail(rawImage: string | undefined, baseUrl: string): string | null {
+  if (!rawImage) return null;
+  try {
+    const resolved = new URL(decodeHtmlEntities(rawImage.trim()), baseUrl).toString();
+    const check = validateSafeImageUrl(resolved);
+    return check.valid ? check.url : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchOEmbedPreview(
+  normalizedUrl: string,
+  platform: string
+): Promise<LinkMetadataPreview | null> {
+  let endpoint: string | null = null;
+  if (platform === 'youtube') {
+    endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(normalizedUrl)}&format=json`;
+  } else if (platform === 'tiktok') {
+    endpoint = `https://www.tiktok.com/oembed?url=${encodeURIComponent(normalizedUrl)}`;
+  }
+
+  if (!endpoint) return null;
+
+  try {
+    const res = await fetch(endpoint, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      title?: string;
+      author_name?: string;
+      thumbnail_url?: string;
+    };
+    const title = cleanText(json.title, 180);
+    const thumbnailUrl = resolveSafeThumbnail(json.thumbnail_url, normalizedUrl);
+    if (!title && !thumbnailUrl) return null;
+    return {
+      title,
+      description: cleanText(json.author_name ? `By ${json.author_name}` : null, 500),
+      thumbnailUrl,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readLimitedHtml(res: Response, maxBytes = 524288): Promise<string> {
+  if (!res.body) {
+    return (await res.text()).slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  while (total < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    chunks.push(value);
+    total += value.byteLength;
+    const combined = Buffer.concat(chunks).toString('utf8');
+    if (combined.includes('</head>')) {
+      void reader.cancel().catch(() => {});
+      return combined;
+    }
+  }
+
+  void reader.cancel().catch(() => {});
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * Fetches title, description, and thumbnail URL from a public URL using oEmbed and OpenGraph tags.
+ */
+export async function fetchLinkMetadataPreview(rawUrl: string): Promise<LinkMetadataPreview> {
+  const normalized = normalizeSourceUrl(rawUrl);
+  if (!normalized.valid || !isPublicHostname(normalized.normalizedUrl)) {
+    return { title: null, description: null, thumbnailUrl: null };
+  }
+
+  const oembed = await fetchOEmbedPreview(normalized.normalizedUrl, normalized.platform);
+  if (oembed && oembed.title && oembed.thumbnailUrl) {
+    return oembed;
+  }
+
+  try {
+    const res = await fetch(normalized.normalizedUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'User-Agent': 'Mozilla/5.0 (compatible; MoodboardBot/1.0)',
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+
+    const finalUrl = res.url || normalized.normalizedUrl;
+    if (!res.ok || !isPublicHostname(finalUrl)) {
+      return oembed ?? { title: null, description: null, thumbnailUrl: null };
+    }
+
+    const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+    if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
+      return oembed ?? { title: null, description: null, thumbnailUrl: null };
+    }
+
+    const html = await readLimitedHtml(res);
+    const meta = parseMetaTagMap(html);
+    const titleTagMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+
+    const title =
+      oembed?.title ??
+      cleanText(meta.get('og:title') ?? meta.get('twitter:title') ?? titleTagMatch?.[1], 180);
+
+    const description =
+      cleanText(
+        meta.get('og:description') ?? meta.get('twitter:description') ?? meta.get('description'),
+        500
+      ) ??
+      oembed?.description ??
+      null;
+
+    const thumbnailUrl =
+      oembed?.thumbnailUrl ??
+      resolveSafeThumbnail(
+        meta.get('og:image:secure_url') ??
+          meta.get('og:image') ??
+          meta.get('twitter:image') ??
+          meta.get('twitter:image:src'),
+        finalUrl
+      );
+
+    return { title, description, thumbnailUrl };
+  } catch {
+    return oembed ?? { title: null, description: null, thumbnailUrl: null };
+  }
+}
