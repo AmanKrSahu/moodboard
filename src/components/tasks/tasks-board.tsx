@@ -40,6 +40,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { CollectionIcon } from '@/components/collections/collection-icon';
+import { MultiSelect, type MultiSelectOption } from '@/components/ui/multi-select';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -57,7 +58,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-type DueFilter = 'all' | 'overdue' | 'due_soon' | 'no_due_date';
+type DueFilter = 'overdue' | 'due_soon' | 'no_due_date';
 
 function priorityBadgeVariant(priority: TaskPriority): 'destructive' | 'warning' | 'secondary' {
   if (priority === 'high') return 'destructive';
@@ -109,28 +110,77 @@ export function TasksBoard({
 
   const [viewMode, setViewMode] = React.useState<'kanban' | 'list'>('kanban');
   const [search, setSearch] = React.useState('');
-  const [statusFilter, setStatusFilter] = React.useState<'all' | TaskStatus>('all');
-  const [priorityFilter, setPriorityFilter] = React.useState<'all' | TaskPriority>('all');
-  const [dueFilter, setDueFilter] = React.useState<DueFilter>('all');
-  const [collectionFilter, setCollectionFilter] = React.useState<string>('all');
-  const [sourceFilter, setSourceFilter] = React.useState<string>('all');
+  const [statusFilters, setStatusFilters] = React.useState<TaskStatus[]>([]);
+  const [priorityFilters, setPriorityFilters] = React.useState<TaskPriority[]>([]);
+  const [dueFilters, setDueFilters] = React.useState<DueFilter[]>([]);
+  const [collectionFilters, setCollectionFilters] = React.useState<string[]>([]);
+  const [sourceFilters, setSourceFilters] = React.useState<string[]>([]);
 
   const [draggingTaskId, setDraggingTaskId] = React.useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = React.useState<TaskStatus | null>(null);
   const [deletingTask, setDeletingTask] = React.useState<Task | null>(null);
   const [deleting, setDeleting] = React.useState(false);
 
-  const activeCollectionFilter = React.useMemo(() => {
-    if (collectionFilter === 'all' || collectionFilter === 'standalone') {
-      return collectionFilter;
-    }
-    return collections.some(c => c.id === collectionFilter) ? collectionFilter : 'all';
-  }, [collectionFilter, collections]);
+  const activeCollectionFilters = React.useMemo(
+    () => collectionFilters.filter(id => id === 'standalone' || collections.some(c => c.id === id)),
+    [collectionFilters, collections]
+  );
 
-  const activeSourceFilter = React.useMemo(() => {
-    if (sourceFilter === 'all') return 'all';
-    return sources.some(s => s.id === sourceFilter) ? sourceFilter : 'all';
-  }, [sourceFilter, sources]);
+  const activeSourceFilters = React.useMemo(
+    () => sourceFilters.filter(id => sources.some(s => s.id === id)),
+    [sourceFilters, sources]
+  );
+
+  const statusOptions = React.useMemo<MultiSelectOption[]>(
+    () => [
+      { value: 'todo', label: 'Todo' },
+      { value: 'in_progress', label: 'In Progress' },
+      { value: 'done', label: 'Done' },
+    ],
+    []
+  );
+
+  const priorityOptions = React.useMemo<MultiSelectOption[]>(
+    () => [
+      { value: 'high', label: 'High' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'low', label: 'Low' },
+    ],
+    []
+  );
+
+  const dueOptions = React.useMemo<MultiSelectOption[]>(
+    () => [
+      { value: 'overdue', label: 'Overdue' },
+      { value: 'due_soon', label: 'Due in next 7 days' },
+      { value: 'no_due_date', label: 'No due date' },
+    ],
+    []
+  );
+
+  const collectionOptions = React.useMemo<MultiSelectOption[]>(
+    () => [
+      { value: 'standalone', label: 'Standalone tasks (no link)' },
+      ...collections.map(c => ({
+        value: c.id,
+        label: c.name,
+        icon: <CollectionIcon name={c.icon} className="h-3.5 w-3.5" style={{ color: c.color }} />,
+      })),
+    ],
+    [collections]
+  );
+
+  const sourceOptions = React.useMemo<MultiSelectOption[]>(
+    () =>
+      sources.map(src => ({
+        value: src.id,
+        label: src.name,
+        icon: (
+          <CollectionIcon name={src.icon} className="h-3.5 w-3.5" style={{ color: src.color }} />
+        ),
+      })),
+    [sources]
+  );
 
   const filteredTasks = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -138,41 +188,34 @@ export function TasksBoard({
     const nextWeekEnd = endOfDay(addDays(new Date(), 7));
 
     return tasks.filter(task => {
-      if (statusFilter !== 'all' && task.status !== statusFilter) return false;
-      if (priorityFilter !== 'all' && task.priority !== priorityFilter) return false;
+      if (statusFilters.length > 0 && !statusFilters.includes(task.status)) return false;
+      if (priorityFilters.length > 0 && !priorityFilters.includes(task.priority)) return false;
 
-      if (activeCollectionFilter === 'standalone' && task.linkId !== null) {
-        return false;
+      if (activeCollectionFilters.length > 0) {
+        const matchesCollection = activeCollectionFilters.some(filterId => {
+          if (filterId === 'standalone') return task.linkId === null;
+          return task.collectionId === filterId;
+        });
+        if (!matchesCollection) return false;
       }
+
       if (
-        activeCollectionFilter !== 'all' &&
-        activeCollectionFilter !== 'standalone' &&
-        task.collectionId !== activeCollectionFilter
+        activeSourceFilters.length > 0 &&
+        (!task.linkSourceId || !activeSourceFilters.includes(task.linkSourceId))
       ) {
         return false;
       }
-      if (activeSourceFilter !== 'all' && task.linkSourceId !== activeSourceFilter) {
-        return false;
-      }
 
-      if (dueFilter !== 'all') {
-        if (dueFilter === 'no_due_date' && task.dueDate !== null) return false;
-        if (dueFilter === 'overdue') {
-          if (
-            !task.dueDate ||
-            task.status === 'done' ||
-            !isBefore(new Date(task.dueDate), todayStart)
-          ) {
-            return false;
-          }
-        }
-        if (dueFilter === 'due_soon') {
+      if (dueFilters.length > 0) {
+        const matchesDue = dueFilters.some(due => {
+          if (due === 'no_due_date') return task.dueDate === null;
           if (!task.dueDate || task.status === 'done') return false;
           const d = new Date(task.dueDate);
-          if (isBefore(d, todayStart) || isAfter(d, nextWeekEnd)) {
-            return false;
-          }
-        }
+          if (due === 'overdue') return isBefore(d, todayStart);
+          if (due === 'due_soon') return !isBefore(d, todayStart) && !isAfter(d, nextWeekEnd);
+          return false;
+        });
+        if (!matchesDue) return false;
       }
 
       if (q) {
@@ -193,11 +236,11 @@ export function TasksBoard({
   }, [
     tasks,
     search,
-    statusFilter,
-    priorityFilter,
-    dueFilter,
-    activeCollectionFilter,
-    activeSourceFilter,
+    statusFilters,
+    priorityFilters,
+    dueFilters,
+    activeCollectionFilters,
+    activeSourceFilters,
   ]);
 
   const handleStatusChange = async (task: Task, nextStatus: TaskStatus) => {
@@ -269,21 +312,21 @@ export function TasksBoard({
   };
 
   const activeFilterCount =
-    (statusFilter !== 'all' ? 1 : 0) +
-    (priorityFilter !== 'all' ? 1 : 0) +
-    (dueFilter !== 'all' ? 1 : 0) +
-    (activeCollectionFilter !== 'all' ? 1 : 0) +
-    (activeSourceFilter !== 'all' ? 1 : 0);
+    statusFilters.length +
+    priorityFilters.length +
+    dueFilters.length +
+    activeCollectionFilters.length +
+    activeSourceFilters.length;
 
   const hasFilters = search.trim() !== '' || activeFilterCount > 0;
 
   const clearFilters = () => {
     setSearch('');
-    setStatusFilter('all');
-    setPriorityFilter('all');
-    setDueFilter('all');
-    setCollectionFilter('all');
-    setSourceFilter('all');
+    setStatusFilters([]);
+    setPriorityFilters([]);
+    setDueFilters([]);
+    setCollectionFilters([]);
+    setSourceFilters([]);
   };
 
   const renderTaskMenu = (task: Task) => (
@@ -429,7 +472,10 @@ export function TasksBoard({
                 <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-[calc(100vw-2rem)] max-w-80 space-y-3.5">
+            <PopoverContent
+              align="end"
+              className="max-h-[min(78dvh,34rem)] w-[calc(100vw-2rem)] max-w-80 space-y-3.5 overflow-y-auto"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold">Filter Tasks</span>
                 {activeFilterCount > 0 && (
@@ -443,107 +489,57 @@ export function TasksBoard({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 items-start gap-2.5">
                 <div className="space-y-1.5">
                   <Label className="text-[11px] text-muted-foreground">Status</Label>
-                  <Select
-                    value={statusFilter}
-                    onValueChange={v => setStatusFilter(v as 'all' | TaskStatus)}
-                  >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="All statuses" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All statuses</SelectItem>
-                      <SelectItem value="todo">Todo</SelectItem>
-                      <SelectItem value="in_progress">In Progress</SelectItem>
-                      <SelectItem value="done">Done</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <MultiSelect
+                    options={statusOptions}
+                    value={statusFilters}
+                    onChange={vals => setStatusFilters(vals as TaskStatus[])}
+                    placeholder="All statuses"
+                  />
                 </div>
 
                 <div className="space-y-1.5">
                   <Label className="text-[11px] text-muted-foreground">Priority</Label>
-                  <Select
-                    value={priorityFilter}
-                    onValueChange={v => setPriorityFilter(v as 'all' | TaskPriority)}
-                  >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="All priorities" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All priorities</SelectItem>
-                      <SelectItem value="high">High</SelectItem>
-                      <SelectItem value="medium">Medium</SelectItem>
-                      <SelectItem value="low">Low</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <MultiSelect
+                    options={priorityOptions}
+                    value={priorityFilters}
+                    onChange={vals => setPriorityFilters(vals as TaskPriority[])}
+                    placeholder="All priorities"
+                  />
                 </div>
               </div>
 
               <div className="space-y-1.5">
                 <Label className="text-[11px] text-muted-foreground">Due date</Label>
-                <Select value={dueFilter} onValueChange={v => setDueFilter(v as DueFilter)}>
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="All due dates" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All due dates</SelectItem>
-                    <SelectItem value="overdue">Overdue</SelectItem>
-                    <SelectItem value="due_soon">Due in next 7 days</SelectItem>
-                    <SelectItem value="no_due_date">No due date</SelectItem>
-                  </SelectContent>
-                </Select>
+                <MultiSelect
+                  options={dueOptions}
+                  value={dueFilters}
+                  onChange={vals => setDueFilters(vals as DueFilter[])}
+                  placeholder="All due dates"
+                />
               </div>
 
               <div className="space-y-1.5">
                 <Label className="text-[11px] text-muted-foreground">Collection</Label>
-                <Select value={activeCollectionFilter} onValueChange={setCollectionFilter}>
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="All collections" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All collections</SelectItem>
-                    <SelectItem value="standalone">Standalone tasks (no link)</SelectItem>
-                    {collections.map(c => (
-                      <SelectItem key={c.id} value={c.id}>
-                        <span className="flex w-full min-w-0 items-center gap-2">
-                          <CollectionIcon
-                            name={c.icon}
-                            className="h-3.5 w-3.5 shrink-0"
-                            style={{ color: c.color }}
-                          />
-                          <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <MultiSelect
+                  options={collectionOptions}
+                  value={activeCollectionFilters}
+                  onChange={setCollectionFilters}
+                  placeholder="All collections"
+                />
               </div>
 
               {sources.length > 0 && (
                 <div className="space-y-1.5">
                   <Label className="text-[11px] text-muted-foreground">Source</Label>
-                  <Select value={activeSourceFilter} onValueChange={setSourceFilter}>
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="All sources" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All sources</SelectItem>
-                      {sources.map(src => (
-                        <SelectItem key={src.id} value={src.id}>
-                          <span className="flex w-full min-w-0 items-center gap-2">
-                            <CollectionIcon
-                              name={src.icon}
-                              className="h-3.5 w-3.5 shrink-0"
-                              style={{ color: src.color }}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{src.name}</span>
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <MultiSelect
+                    options={sourceOptions}
+                    value={activeSourceFilters}
+                    onChange={setSourceFilters}
+                    placeholder="All sources"
+                  />
                 </div>
               )}
             </PopoverContent>

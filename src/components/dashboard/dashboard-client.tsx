@@ -580,11 +580,11 @@ export function DashboardClient({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="flex flex-col">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
             <CardTitle>Library Breakdown</CardTitle>
             <Link
               href="/settings"
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             >
               Manage sources
               <ArrowRight className="h-3.5 w-3.5" />
@@ -592,7 +592,7 @@ export function DashboardClient({
           </CardHeader>
           <CardContent
             className={cn(
-              'space-y-5',
+              'space-y-4',
               totalCategorized === 0 && 'flex flex-1 items-center justify-center'
             )}
           >
@@ -604,42 +604,43 @@ export function DashboardClient({
               />
             ) : (
               <>
-                <div className="space-y-2.5">
-                  <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div className="space-y-3">
+                  <div className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
                     {[
-                      { key: 'video' as const, color: 'bg-rose-500' },
-                      { key: 'post' as const, color: 'bg-sky-500' },
-                      { key: 'reading' as const, color: 'bg-emerald-500' },
+                      { key: 'video' as const, tone: 'bg-foreground' },
+                      { key: 'post' as const, tone: 'bg-foreground/45' },
+                      { key: 'reading' as const, tone: 'bg-foreground/20' },
                     ].map(segment => {
                       const count = data.categoryCounts[segment.key];
                       if (count === 0) return null;
                       return (
                         <div
                           key={segment.key}
-                          className={cn('h-full transition-all', segment.color)}
+                          className={cn('h-full rounded-full transition-all', segment.tone)}
                           style={{ width: `${(count / totalCategorized) * 100}%` }}
                         />
                       );
                     })}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-3">
                     {SOURCE_TYPE_OPTIONS.map((opt, idx) => {
                       const count = data.categoryCounts[opt.id];
                       const pct =
                         totalCategorized > 0 ? Math.round((count / totalCategorized) * 100) : 0;
-                      const dotColor =
-                        idx === 0 ? 'bg-rose-500' : idx === 1 ? 'bg-sky-500' : 'bg-emerald-500';
+                      const dotTone =
+                        idx === 0
+                          ? 'bg-foreground'
+                          : idx === 1
+                            ? 'bg-foreground/45'
+                            : 'bg-foreground/20';
                       return (
-                        <div
-                          key={opt.id}
-                          className="rounded-lg border border-border bg-background px-2.5 py-2"
-                        >
+                        <div key={opt.id} className="min-w-0 space-y-0.5">
                           <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                            <span className={cn('h-2 w-2 rounded-full shrink-0', dotColor)} />
+                            <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotTone)} />
                             <span className="truncate">{opt.shortLabel}</span>
                           </div>
-                          <p className="mt-1 text-sm font-semibold tabular-nums">
+                          <p className="text-sm font-semibold tabular-nums text-foreground">
                             {count}{' '}
                             <span className="text-[11px] font-normal text-muted-foreground">
                               ({pct}%)
@@ -651,29 +652,49 @@ export function DashboardClient({
                   </div>
                 </div>
 
-                <div className="space-y-2 border-t border-border pt-3.5">
-                  <p className="text-xs font-medium text-muted-foreground">Top Sources</p>
+                <div className="space-y-2 border-t border-border/60 pt-3.5">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                    <span>Top Sources</span>
+                    <span className="tabular-nums">{totalCategorized} total</span>
+                  </div>
                   {data.topSources.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No sources assigned yet.</p>
                   ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {data.topSources.map(src => (
-                        <Link
-                          key={src.id}
-                          href="/library"
-                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium transition-colors hover:border-foreground/25"
-                        >
-                          <CollectionIcon
-                            name={src.icon}
-                            className="h-3.5 w-3.5 shrink-0"
-                            style={{ color: src.color }}
-                          />
-                          <span>{src.name}</span>
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
-                            {src.count}
-                          </span>
-                        </Link>
-                      ))}
+                    <div className="space-y-1.5">
+                      {data.topSources.map(src => {
+                        const share =
+                          totalCategorized > 0
+                            ? Math.round((src.count / totalCategorized) * 100)
+                            : 0;
+                        return (
+                          <Link
+                            key={src.id}
+                            href={`/library?source=${encodeURIComponent(src.id)}`}
+                            className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background px-3 py-2 transition-colors hover:border-foreground/25"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border/80 bg-card">
+                                <CollectionIcon
+                                  name={src.icon}
+                                  className="h-3.5 w-3.5"
+                                  style={{ color: src.color }}
+                                />
+                              </span>
+                              <span className="truncate text-xs font-medium text-foreground">
+                                {src.name}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span className="text-[11px] text-muted-foreground tabular-nums">
+                                {share}%
+                              </span>
+                              <Badge variant="secondary" className="tabular-nums">
+                                {src.count}
+                              </Badge>
+                            </div>
+                          </Link>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

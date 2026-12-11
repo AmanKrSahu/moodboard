@@ -15,6 +15,7 @@ import type {
 import { CollectionFormModal } from '@/components/collections/collection-form-modal';
 import { LinkFormModal } from '@/components/links/link-form-modal';
 import { NotesModal } from '@/components/links/notes-modal';
+import { VideoPlayerModal } from '@/components/links/video-player-modal';
 import { SourceFormModal } from '@/components/sources/source-form-modal';
 import { TaskFormModal } from '@/components/tasks/task-form-modal';
 
@@ -35,6 +36,7 @@ interface VaultActionsContextValue {
   openAddLink: (defaultCollectionId?: string) => void;
   openEditLink: (link: SavedLink) => void;
   openEditNotes: (link: SavedLink) => void;
+  openPlayVideo?: (link: SavedLink) => void;
   openCreateCollection: () => void;
   openCreateCollectionAndSelect: (onCreated: (id?: string) => void) => void;
   openEditCollection: (collection: Collection) => void;
@@ -101,6 +103,9 @@ export function VaultActionsProvider({
   const [notesModalOpen, setNotesModalOpen] = React.useState(false);
   const [notesLink, setNotesLink] = React.useState<SavedLink | null>(null);
 
+  const [videoModalOpen, setVideoModalOpen] = React.useState(false);
+  const [playingLink, setPlayingLink] = React.useState<SavedLink | null>(null);
+
   const [collectionModalOpen, setCollectionModalOpen] = React.useState(false);
   const [editingCollection, setEditingCollection] = React.useState<Collection | null>(null);
   const [collectionCreatedCb, setCollectionCreatedCb] = React.useState<{
@@ -153,6 +158,10 @@ export function VaultActionsProvider({
       openEditNotes: link => {
         setNotesLink(link);
         setNotesModalOpen(true);
+      },
+      openPlayVideo: link => {
+        setPlayingLink(link);
+        setVideoModalOpen(true);
       },
       openCreateCollection: () => {
         setEditingCollection(null);
@@ -216,6 +225,8 @@ export function VaultActionsProvider({
       />
 
       <NotesModal open={notesModalOpen} onOpenChange={setNotesModalOpen} link={notesLink} />
+
+      <VideoPlayerModal open={videoModalOpen} onOpenChange={setVideoModalOpen} link={playingLink} />
 
       <CollectionFormModal
         open={collectionModalOpen}

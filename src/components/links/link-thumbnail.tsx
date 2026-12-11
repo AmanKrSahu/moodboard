@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { BookOpen, Clapperboard, Globe, MessageSquareText } from 'lucide-react';
+import { BookOpen, Clapperboard, Globe, MessageSquareText, Play } from 'lucide-react';
 import { getPlatformLabel, getSourceTypeLabel } from '@/lib/utils/source';
 import type { SourcePlatform, SourceType } from '@/types';
 import { cn } from '@/lib/utils';
@@ -35,6 +35,7 @@ export function LinkThumbnail({
   sourceColor,
   url,
   className,
+  imageClassName,
   compact = false,
 }: {
   thumbnailUrl: string | null | undefined;
@@ -46,6 +47,7 @@ export function LinkThumbnail({
   sourceColor?: string | null;
   url?: string;
   className?: string;
+  imageClassName?: string;
   compact?: boolean;
 }) {
   const [failedUrl, setFailedUrl] = React.useState<string | null>(null);
@@ -61,7 +63,7 @@ export function LinkThumbnail({
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setFailedUrl(thumbnailUrl)}
-          className="h-full w-full object-cover"
+          className={cn('absolute inset-0 h-full w-full object-cover', imageClassName)}
         />
       </div>
     );
@@ -103,5 +105,72 @@ export function LinkThumbnail({
       </div>
       {!compact && <span className="mt-2 px-2 text-center text-[11px] font-medium">{label}</span>}
     </div>
+  );
+}
+
+/**
+ * Overlay play trigger rendered on video thumbnails:
+ * opens the in-app player when `onClick` is provided, or launches the source URL directly (native app on mobile) via `href`.
+ */
+export function ThumbnailPlayButton({
+  title,
+  hasThumbnail,
+  compact = false,
+  href,
+  providerLabel,
+  onClick,
+}: {
+  title: string;
+  hasThumbnail: boolean;
+  compact?: boolean;
+  href?: string;
+  providerLabel?: string;
+  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+}) {
+  const sharedClassName = cn(
+    'flex items-center justify-center rounded-full border border-white/25 bg-black/70 text-white backdrop-blur-md shadow-sm transition-all hover:scale-110 hover:bg-black/85 active:scale-95 cursor-pointer',
+    compact
+      ? 'absolute inset-0 m-auto h-7 w-7'
+      : hasThumbnail
+        ? 'absolute left-1/2 top-1/2 z-10 h-12 w-12 -translate-x-1/2 -translate-y-1/2'
+        : 'absolute left-2.5 top-2.5 z-10 h-8 w-8'
+  );
+
+  const icon = (
+    <Play
+      className={cn(
+        'translate-x-[1px] fill-white text-white',
+        compact || !hasThumbnail ? 'h-3.5 w-3.5' : 'h-5 w-5'
+      )}
+    />
+  );
+
+  if (href) {
+    const label = providerLabel ? `Play video on ${providerLabel}` : 'Play video';
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={e => e.stopPropagation()}
+        aria-label={`${label} for ${title}`}
+        title={label}
+        className={sharedClassName}
+      >
+        {icon}
+      </a>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Play video for ${title}`}
+      title="Play video"
+      className={sharedClassName}
+    >
+      {icon}
+    </button>
   );
 }

@@ -401,3 +401,52 @@ export function matchSourceForUrl(rawUrl: string, sources: Source[]): Source | u
 
   return sources.find(src => !src.domains || src.domains.trim() === '');
 }
+
+export interface ParsedSocialDetails {
+  likes: string | null;
+  comments: string | null;
+  author: string | null;
+  postedAt: string | null;
+  caption: string | null;
+}
+
+const SOCIAL_DESC_REGEX =
+  /^([\d.,]+[KMB]?)\s+likes?,\s*([\d.,]+[KMB]?)\s+comments?\s*-\s*([^\s:]+)(?:\s+on\s+([^:]+?))?(?::\s*([\s\S]+))?$/i;
+
+/**
+ * Extracts engagement stats, creator handle, post date, and caption from OpenGraph descriptions
+ * (e.g. Instagram's "172K likes, 2,256 comments - creator on Dec 6, 2026: ...").
+ */
+export function parseSocialDescription(raw: string | null | undefined): ParsedSocialDetails | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const match = SOCIAL_DESC_REGEX.exec(trimmed);
+  if (!match) return null;
+
+  const likes = match[1]?.trim() || null;
+  const comments = match[2]?.trim() || null;
+  const rawAuthor = match[3]?.trim().replace(/^@/, '') || null;
+  const postedAt = match[4]?.trim().replace(/\.$/, '') || null;
+  let caption = match[5]?.trim() || null;
+
+  if (caption) {
+    caption = caption.replace(/\.$/, '').trim();
+    if (
+      (caption.startsWith('"') && caption.endsWith('"')) ||
+      (caption.startsWith('“') && caption.endsWith('”'))
+    ) {
+      caption = caption.slice(1, -1).trim();
+    }
+    if (!caption) caption = null;
+  }
+
+  return {
+    likes,
+    comments,
+    author: rawAuthor ? `@${rawAuthor}` : null,
+    postedAt,
+    caption,
+  };
+}

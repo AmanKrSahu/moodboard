@@ -32,16 +32,33 @@ import {
 } from '@/components/ui/select';
 import { CollectionIcon } from '@/components/collections/collection-icon';
 import { LinkCard } from '@/components/links/link-card';
+import { MultiSelect, type MultiSelectOption } from '@/components/ui/multi-select';
 
 type SortOption = 'newest' | 'oldest' | 'updated' | 'alpha';
-type TaskFilter = 'all' | 'has_tasks' | 'todo' | 'in_progress' | 'done' | 'no_tasks';
+type TaskFilter = 'has_tasks' | 'todo' | 'in_progress' | 'done' | 'no_tasks';
 type DateFilter = 'all' | '7d' | '30d' | '90d';
+
+const TASK_FILTER_OPTIONS: MultiSelectOption[] = [
+  { value: 'has_tasks', label: 'Has linked tasks' },
+  { value: 'todo', label: 'Has Todo tasks' },
+  { value: 'in_progress', label: 'Has In Progress tasks' },
+  { value: 'done', label: 'Has Done tasks' },
+  { value: 'no_tasks', label: 'No tasks yet' },
+];
+
+function matchesTaskFilter(link: SavedLink, filter: TaskFilter): boolean {
+  if (filter === 'has_tasks') return link.tasks.length > 0;
+  if (filter === 'no_tasks') return link.tasks.length === 0;
+  return link.tasks.some(t => t.status === filter);
+}
 
 export function LinkBrowser({
   links: initialLinks,
   collections: initialCollections,
   tags: initialTags,
   fixedCollectionId,
+  initialSourceId,
+  initialSourceIds,
   favoritesOnly = false,
   emptyTitle = 'No links yet',
   emptyDescription = 'Save your first Reel, post, or article to get started.',
@@ -50,6 +67,8 @@ export function LinkBrowser({
   collections: Collection[];
   tags: Tag[];
   fixedCollectionId?: string;
+  initialSourceId?: string;
+  initialSourceIds?: string[];
   favoritesOnly?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
@@ -83,27 +102,69 @@ export function LinkBrowser({
 
   const [viewMode, setViewMode] = React.useState<'grid' | 'list'>('grid');
   const [search, setSearch] = React.useState('');
-  const [typeFilter, setTypeFilter] = React.useState<'all' | SourceType>('all');
-  const [sourceFilter, setSourceFilter] = React.useState<string>('all');
-  const [collectionFilter, setCollectionFilter] = React.useState<string>(
-    fixedCollectionId ?? 'all'
+  const [typeFilters, setTypeFilters] = React.useState<SourceType[]>([]);
+  const [sourceFilters, setSourceFilters] = React.useState<string[]>(() => {
+    if (initialSourceIds && initialSourceIds.length > 0) return initialSourceIds;
+    return initialSourceId ? [initialSourceId] : [];
+  });
+  const [collectionFilters, setCollectionFilters] = React.useState<string[]>(
+    fixedCollectionId ? [fixedCollectionId] : []
   );
   const [onlyFavs, setOnlyFavs] = React.useState(favoritesOnly);
-  const [taskFilter, setTaskFilter] = React.useState<TaskFilter>('all');
+  const [taskFilters, setTaskFilters] = React.useState<TaskFilter[]>([]);
   const [dateFilter, setDateFilter] = React.useState<DateFilter>('all');
-  const [tagFilter, setTagFilter] = React.useState<string>('all');
+  const [tagFilters, setTagFilters] = React.useState<string[]>([]);
   const [sortBy, setSortBy] = React.useState<SortOption>('newest');
 
-  const activeCollectionFilter = React.useMemo(() => {
-    if (fixedCollectionId) return fixedCollectionId;
-    if (collectionFilter === 'all') return 'all';
-    return collections.some(c => c.id === collectionFilter) ? collectionFilter : 'all';
-  }, [fixedCollectionId, collectionFilter, collections]);
+  const activeCollectionFilters = React.useMemo(() => {
+    if (fixedCollectionId) return [fixedCollectionId];
+    return collectionFilters.filter(id => collections.some(c => c.id === id));
+  }, [fixedCollectionId, collectionFilters, collections]);
 
-  const activeSourceFilter = React.useMemo(() => {
-    if (sourceFilter === 'all') return 'all';
-    return sources.some(s => s.id === sourceFilter) ? sourceFilter : 'all';
-  }, [sourceFilter, sources]);
+  const activeSourceFilters = React.useMemo(
+    () => sourceFilters.filter(id => sources.some(s => s.id === id)),
+    [sourceFilters, sources]
+  );
+
+  const activeTagFilters = React.useMemo(
+    () =>
+      tagFilters.filter(name =>
+        availableTags.some(t => t.name.toLowerCase() === name.toLowerCase())
+      ),
+    [tagFilters, availableTags]
+  );
+
+  const categoryOptions = React.useMemo<MultiSelectOption[]>(
+    () => SOURCE_TYPE_OPTIONS.map(opt => ({ value: opt.id, label: opt.label })),
+    []
+  );
+
+  const sourceOptions = React.useMemo<MultiSelectOption[]>(
+    () =>
+      sources.map(src => ({
+        value: src.id,
+        label: src.name,
+        icon: (
+          <CollectionIcon name={src.icon} className="h-3.5 w-3.5" style={{ color: src.color }} />
+        ),
+      })),
+    [sources]
+  );
+
+  const collectionOptions = React.useMemo<MultiSelectOption[]>(
+    () =>
+      collections.map(c => ({
+        value: c.id,
+        label: c.name,
+        icon: <CollectionIcon name={c.icon} className="h-3.5 w-3.5" style={{ color: c.color }} />,
+      })),
+    [collections]
+  );
+
+  const tagOptions = React.useMemo<MultiSelectOption[]>(
+    () => availableTags.map(tag => ({ value: tag.name, label: `#${tag.name}` })),
+    [availableTags]
+  );
 
   const filteredLinks = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -115,37 +176,32 @@ export function LinkBrowser({
       }
       if (
         !fixedCollectionId &&
-        activeCollectionFilter !== 'all' &&
-        link.collectionId !== activeCollectionFilter
+        activeCollectionFilters.length > 0 &&
+        !activeCollectionFilters.includes(link.collectionId)
       ) {
         return false;
       }
-      if (typeFilter !== 'all' && link.sourceType !== typeFilter) {
+      if (typeFilters.length > 0 && !typeFilters.includes(link.sourceType)) {
         return false;
       }
-      if (activeSourceFilter !== 'all' && link.sourceId !== activeSourceFilter) {
+      if (
+        activeSourceFilters.length > 0 &&
+        (!link.sourceId || !activeSourceFilters.includes(link.sourceId))
+      ) {
         return false;
       }
       if ((favoritesOnly || onlyFavs) && !link.isFavorite) {
         return false;
       }
-      if (tagFilter !== 'all') {
-        const hasTag = link.tags.some(t => t.name.toLowerCase() === tagFilter.toLowerCase());
+      if (activeTagFilters.length > 0) {
+        const hasTag = activeTagFilters.some(selectedTag =>
+          link.tags.some(t => t.name.toLowerCase() === selectedTag.toLowerCase())
+        );
         if (!hasTag) return false;
       }
 
-      if (taskFilter !== 'all') {
-        if (taskFilter === 'has_tasks' && link.tasks.length === 0) return false;
-        if (taskFilter === 'no_tasks' && link.tasks.length > 0) return false;
-        if (taskFilter === 'todo' && !link.tasks.some(t => t.status === 'todo')) {
-          return false;
-        }
-        if (taskFilter === 'in_progress' && !link.tasks.some(t => t.status === 'in_progress')) {
-          return false;
-        }
-        if (taskFilter === 'done' && !link.tasks.some(t => t.status === 'done')) {
-          return false;
-        }
+      if (taskFilters.length > 0 && !taskFilters.some(filter => matchesTaskFilter(link, filter))) {
+        return false;
       }
 
       if (dateFilter !== 'all') {
@@ -176,7 +232,7 @@ export function LinkBrowser({
       return true;
     });
 
-    const isCollectionScoped = Boolean(fixedCollectionId) || activeCollectionFilter !== 'all';
+    const isCollectionScoped = Boolean(fixedCollectionId) || activeCollectionFilters.length === 1;
     const sorted = [...list];
     sorted.sort((a, b) => {
       if (isCollectionScoped && a.isPinned !== b.isPinned) {
@@ -198,38 +254,61 @@ export function LinkBrowser({
   }, [
     links,
     search,
-    typeFilter,
-    activeSourceFilter,
+    typeFilters,
+    activeSourceFilters,
     fixedCollectionId,
-    activeCollectionFilter,
+    activeCollectionFilters,
     favoritesOnly,
     onlyFavs,
-    tagFilter,
-    taskFilter,
+    activeTagFilters,
+    taskFilters,
     dateFilter,
     sortBy,
   ]);
 
   const activeFilterCount =
-    (typeFilter !== 'all' ? 1 : 0) +
-    (activeSourceFilter !== 'all' ? 1 : 0) +
-    (!fixedCollectionId && activeCollectionFilter !== 'all' ? 1 : 0) +
+    typeFilters.length +
+    activeSourceFilters.length +
+    (!fixedCollectionId ? activeCollectionFilters.length : 0) +
     (!favoritesOnly && onlyFavs ? 1 : 0) +
-    (taskFilter !== 'all' ? 1 : 0) +
+    taskFilters.length +
     (dateFilter !== 'all' ? 1 : 0) +
-    (tagFilter !== 'all' ? 1 : 0);
+    activeTagFilters.length;
 
   const hasActiveFilters = search.trim() !== '' || activeFilterCount > 0;
 
+  const syncSourceQueryParam = (nextSourceIds: string[]) => {
+    if (typeof window === 'undefined' || !window.location.search) return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('source')) return;
+    if (nextSourceIds.length === 0) {
+      params.delete('source');
+    } else {
+      params.set('source', nextSourceIds.join(','));
+    }
+    const qs = params.toString();
+    window.history.replaceState(
+      null,
+      '',
+      qs ? `${window.location.pathname}?${qs}` : window.location.pathname
+    );
+  };
+
+  const handleSourceFiltersChange = (nextSourceIds: string[]) => {
+    setSourceFilters(nextSourceIds);
+    syncSourceQueryParam(nextSourceIds);
+  };
+
   const clearFilters = () => {
     setSearch('');
-    setTypeFilter('all');
-    setSourceFilter('all');
-    if (!fixedCollectionId) setCollectionFilter('all');
+    setTypeFilters([]);
+    setSourceFilters([]);
+    syncSourceQueryParam([]);
+    if (!fixedCollectionId) setCollectionFilters([]);
     if (!favoritesOnly) setOnlyFavs(false);
-    setTaskFilter('all');
+    setTaskFilters([]);
     setDateFilter('all');
-    setTagFilter('all');
+    setTagFilters([]);
   };
 
   return (
@@ -309,7 +388,10 @@ export function LinkBrowser({
                 <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-[calc(100vw-2rem)] max-w-80 space-y-3.5">
+            <PopoverContent
+              align="end"
+              className="max-h-[min(78dvh,34rem)] w-[calc(100vw-2rem)] max-w-80 space-y-3.5 overflow-y-auto"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold">Filter library</span>
                 {activeFilterCount > 0 && (
@@ -325,94 +407,49 @@ export function LinkBrowser({
 
               <div className="space-y-1.5">
                 <Label className="text-[11px] text-muted-foreground">Category</Label>
-                <Select
-                  value={typeFilter}
-                  onValueChange={v => setTypeFilter(v as 'all' | SourceType)}
-                >
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="All categories" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All categories</SelectItem>
-                    {SOURCE_TYPE_OPTIONS.map(opt => (
-                      <SelectItem key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <MultiSelect
+                  options={categoryOptions}
+                  value={typeFilters}
+                  onChange={vals => setTypeFilters(vals as SourceType[])}
+                  placeholder="All categories"
+                />
               </div>
 
               {sources.length > 0 && (
                 <div className="space-y-1.5">
                   <Label className="text-[11px] text-muted-foreground">Source</Label>
-                  <Select value={activeSourceFilter} onValueChange={setSourceFilter}>
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="All sources" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All sources</SelectItem>
-                      {sources.map(src => (
-                        <SelectItem key={src.id} value={src.id}>
-                          <span className="flex w-full min-w-0 items-center gap-2">
-                            <CollectionIcon
-                              name={src.icon}
-                              className="h-3.5 w-3.5 shrink-0"
-                              style={{ color: src.color }}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{src.name}</span>
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <MultiSelect
+                    options={sourceOptions}
+                    value={activeSourceFilters}
+                    onChange={handleSourceFiltersChange}
+                    placeholder="All sources"
+                  />
                 </div>
               )}
 
               {!fixedCollectionId && (
                 <div className="space-y-1.5">
                   <Label className="text-[11px] text-muted-foreground">Collection</Label>
-                  <Select value={activeCollectionFilter} onValueChange={setCollectionFilter}>
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="All collections" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All collections</SelectItem>
-                      {collections.map(c => (
-                        <SelectItem key={c.id} value={c.id}>
-                          <span className="flex w-full min-w-0 items-center gap-2">
-                            <CollectionIcon
-                              name={c.icon}
-                              className="h-3.5 w-3.5 shrink-0"
-                              style={{ color: c.color }}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <MultiSelect
+                    options={collectionOptions}
+                    value={activeCollectionFilters}
+                    onChange={setCollectionFilters}
+                    placeholder="All collections"
+                  />
                 </div>
               )}
 
               <div className="space-y-1.5">
                 <Label className="text-[11px] text-muted-foreground">Task status</Label>
-                <Select value={taskFilter} onValueChange={v => setTaskFilter(v as TaskFilter)}>
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="Task status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Any task status</SelectItem>
-                    <SelectItem value="has_tasks">Has linked tasks</SelectItem>
-                    <SelectItem value="todo">Has Todo tasks</SelectItem>
-                    <SelectItem value="in_progress">Has In Progress tasks</SelectItem>
-                    <SelectItem value="done">Has Done tasks</SelectItem>
-                    <SelectItem value="no_tasks">No tasks yet</SelectItem>
-                  </SelectContent>
-                </Select>
+                <MultiSelect
+                  options={TASK_FILTER_OPTIONS}
+                  value={taskFilters}
+                  onChange={vals => setTaskFilters(vals as TaskFilter[])}
+                  placeholder="Any task status"
+                />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 items-start gap-2.5">
                 <div className="space-y-1.5">
                   <Label className="text-[11px] text-muted-foreground">Date saved</Label>
                   <Select value={dateFilter} onValueChange={v => setDateFilter(v as DateFilter)}>
@@ -430,19 +467,13 @@ export function LinkBrowser({
 
                 <div className="space-y-1.5">
                   <Label className="text-[11px] text-muted-foreground">Tag</Label>
-                  <Select value={tagFilter} onValueChange={setTagFilter}>
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="All tags" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All tags</SelectItem>
-                      {availableTags.map(tag => (
-                        <SelectItem key={tag.id} value={tag.name}>
-                          #{tag.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <MultiSelect
+                    options={tagOptions}
+                    value={activeTagFilters}
+                    onChange={setTagFilters}
+                    placeholder="All tags"
+                    emptyText="No tags yet"
+                  />
                 </div>
               </div>
 
@@ -526,7 +557,7 @@ export function LinkBrowser({
           </div>
         </div>
       ) : viewMode === 'grid' ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(260px,1fr))] sm:gap-5">
           {filteredLinks.map(link => (
             <LinkCard key={link.id} link={link} collections={collections} viewMode="grid" />
           ))}

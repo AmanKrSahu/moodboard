@@ -44,7 +44,15 @@ const mockDashboardData: DashboardData = {
     dueSoonTasks: 0,
   },
   categoryCounts: { video: 1, post: 0, reading: 0 },
-  topSources: [],
+  topSources: [
+    {
+      id: 'src-ig',
+      name: 'Instagram',
+      icon: 'Camera',
+      color: '#EC4899',
+      count: 1,
+    },
+  ],
   collections: [
     {
       id: 'col-1',
@@ -101,5 +109,11 @@ describe('DashboardClient mobile bounds', () => {
     expect(linkTitle.className).toContain('truncate');
     expect(linkTitle.parentElement?.className).toContain('min-w-0');
     expect(linkTitle.parentElement?.className).toContain('flex-1');
+
+    expect(screen.getByText('1 total')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /instagram\s*100%\s*1/i })).toHaveAttribute(
+      'href',
+      '/library?source=src-ig'
+    );
   });
 });

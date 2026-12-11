@@ -11,8 +11,10 @@ import {
   CalendarDays,
   CircleCheck,
   CircleDashed,
+  Ellipsis,
   Heart,
   Loader2,
+  MessageCircle,
   Pin,
   Save,
   SquarePen,
@@ -21,7 +23,8 @@ import {
 } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
 import { useLinkMutations, useTaskMutations } from '@/hooks/api/use-vault';
-import { getLinkDisplayTitle, getPlatformLabel } from '@/lib/utils/source';
+import { getLinkDisplayTitle, getPlatformLabel, parseSocialDescription } from '@/lib/utils/source';
+import { resolveVideoPlayAction, type VideoPlayAction } from '@/lib/utils/video-embed';
 import { useVaultActions } from '@/components/vault/vault-action-context';
 import type { SavedLink, Task, TaskStatus } from '@/types';
 import { cn } from '@/lib/utils';
@@ -36,13 +39,209 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { MarkdownNotesEditor } from '@/components/links/markdown-notes';
-import { LinkThumbnail } from '@/components/links/link-thumbnail';
-import { SourceBadge } from '@/components/links/source-badge';
+import { LinkThumbnail, ThumbnailPlayButton } from '@/components/links/link-thumbnail';
+import { CollectionIcon } from '@/components/collections/collection-icon';
+
+function LinkMediaCard({
+  link,
+  displayTitle,
+  platformName,
+  videoAction,
+  onPlayVideo,
+}: {
+  link: SavedLink;
+  displayTitle: string;
+  platformName: string;
+  videoAction: VideoPlayAction | null;
+  onPlayVideo?: (link: SavedLink) => void;
+}) {
+  const hasThumbnail = Boolean(link.thumbnailUrl);
+
+  return (
+    <div
+      className="relative mx-auto aspect-[4/5] w-full overflow-hidden rounded-2xl border border-border/70 bg-black shadow-xs sm:max-w-[260px] lg:mx-0 lg:max-w-none"
+      style={{ aspectRatio: '4 / 5' }}
+    >
+      <LinkThumbnail
+        thumbnailUrl={link.thumbnailUrl}
+        title={displayTitle}
+        sourceType={link.sourceType}
+        platform={link.platform}
+        sourceName={link.sourceName}
+        sourceIcon={link.sourceIcon}
+        sourceColor={link.sourceColor}
+        url={link.url}
+        className="h-full w-full"
+      />
+
+      <div className="absolute left-3 top-3 z-10 flex items-center gap-1.5">
+        <span
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium backdrop-blur-md',
+            hasThumbnail
+              ? 'border-white/20 bg-black/55 text-white'
+              : 'border-border bg-card/90 text-foreground'
+          )}
+        >
+          {link.sourceIcon ? (
+            <CollectionIcon
+              name={link.sourceIcon}
+              className="h-3.5 w-3.5 shrink-0"
+              style={link.sourceColor ? { color: link.sourceColor } : undefined}
+            />
+          ) : null}
+          <span>{platformName}</span>
+        </span>
+      </div>
+
+      <a
+        href={link.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`Open ${displayTitle} on ${platformName}`}
+        title={`Open on ${platformName}`}
+        className={cn(
+          'absolute right-3 top-3 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full border shadow-xs backdrop-blur-md transition-all hover:scale-105',
+          hasThumbnail
+            ? 'border-white/20 bg-black/55 text-white hover:bg-black/80'
+            : 'border-border bg-card/90 text-foreground hover:bg-muted'
+        )}
+      >
+        <ArrowUpRight className="h-3.5 w-3.5" />
+      </a>
+
+      {videoAction && (videoAction.mode === 'external' || onPlayVideo) && (
+        <ThumbnailPlayButton
+          title={displayTitle}
+          hasThumbnail={hasThumbnail}
+          href={videoAction.mode === 'external' ? link.url : undefined}
+          providerLabel={videoAction.mode === 'external' ? videoAction.providerLabel : undefined}
+          onClick={
+            videoAction.mode === 'inline' && onPlayVideo ? () => onPlayVideo(link) : undefined
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function normalizeComparableText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function LinkDetailsCard({ link, displayTitle }: { link: SavedLink; displayTitle: string }) {
+  const social = React.useMemo(() => parseSocialDescription(link.description), [link.description]);
+  const rawDescription = social ? social.caption : link.description?.trim() || null;
+  const descriptionText = React.useMemo(() => {
+    if (!rawDescription) return null;
+    const normTitle = normalizeComparableText(displayTitle);
+    const normDesc = normalizeComparableText(rawDescription);
+    if (!normDesc || (normTitle && normTitle.includes(normDesc))) {
+      return null;
+    }
+    return rawDescription;
+  }, [displayTitle, rawDescription]);
+
+  const hasEngagement = Boolean(social?.likes || social?.comments);
+
+  return (
+    <Card className="rounded-2xl border-border/70">
+      <CardContent className="space-y-3.5 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <Link
+            href={`/collections/${link.collectionId}`}
+            className="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: link.collectionColor }}
+            />
+            <span>{link.collectionName}</span>
+          </Link>
+          <span className="text-muted-foreground/80 tabular-nums">
+            Saved {format(new Date(link.createdAt), 'MMM d, yyyy')}
+          </span>
+        </div>
+
+        <div className="space-y-1.5">
+          <h1 className="text-[15px] font-semibold leading-snug tracking-tight text-foreground">
+            {displayTitle}
+          </h1>
+
+          {(social?.author || social?.postedAt) && (
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+              {social.author && (
+                <span className="font-medium text-foreground/85 whitespace-nowrap">
+                  {social.author}
+                </span>
+              )}
+              {social.author && social.postedAt && <span aria-hidden="true">·</span>}
+              {social.postedAt && (
+                <span className="whitespace-nowrap">Posted {social.postedAt}</span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {descriptionText && (
+          <p className="text-xs leading-relaxed text-muted-foreground">{descriptionText}</p>
+        )}
+
+        {(hasEngagement || link.tags.length > 0) && (
+          <div className="space-y-3 border-t border-border/60 pt-3">
+            {hasEngagement && (
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
+                {social?.likes && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Heart className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span className="font-semibold text-foreground tabular-nums">
+                      {social.likes}
+                    </span>
+                    <span>likes</span>
+                  </span>
+                )}
+                {social?.comments && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <MessageCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span className="font-semibold text-foreground tabular-nums">
+                      {social.comments}
+                    </span>
+                    <span>comments</span>
+                  </span>
+                )}
+              </div>
+            )}
+
+            {link.tags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {link.tags.map(tag => (
+                  <Badge key={tag.id} variant="secondary">
+                    #{tag.name}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 export function LinkDetailClient({ link, linkedTasks }: { link: SavedLink; linkedTasks: Task[] }) {
   const router = useRouter();
-  const { openEditLink, openCreateTask, openEditTask } = useVaultActions();
+  const { openEditLink, openPlayVideo, openCreateTask, openEditTask } = useVaultActions();
   const { updateLinkNotes, toggleFavoriteLink, togglePinLink, deleteLink } = useLinkMutations();
   const { updateTaskStatus } = useTaskMutations();
 
@@ -71,7 +270,11 @@ export function LinkDetailClient({ link, linkedTasks }: { link: SavedLink; linke
 
   const notesDirty = notes !== (link.notes ?? '');
   const displayTitle = getLinkDisplayTitle(link.title, link.url);
-  const platformName = getPlatformLabel(link.platform, link.url);
+  const platformName = link.sourceName?.trim() || getPlatformLabel(link.platform, link.url);
+  const videoAction = React.useMemo(
+    () => resolveVideoPlayAction(link.url, link.sourceType, platformName),
+    [link.url, link.sourceType, platformName]
+  );
 
   const handleSaveNotes = async () => {
     setSavingNotes(true);
@@ -133,24 +336,45 @@ export function LinkDetailClient({ link, linkedTasks }: { link: SavedLink; linke
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button variant="ghost" size="sm" asChild>
-          <Link href="/library">
+      <div className="flex items-center justify-between gap-2">
+        <Button variant="ghost" size="sm" asChild className="px-2 sm:px-3.5">
+          <Link href="/library" aria-label="Back to Library">
             <ArrowLeft className="h-4 w-4" />
-            Back to Library
+            <span className="sm:hidden">Back</span>
+            <span className="hidden sm:inline">Back to Library</span>
           </Link>
         </Button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={handleTogglePin}>
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleTogglePin}
+            aria-label={optimisticPin ? 'Pinned' : 'Pin'}
+            className="w-8 px-0 sm:w-auto sm:px-3.5"
+          >
             <Pin className={cn('h-4 w-4', optimisticPin && 'fill-amber-500 text-amber-500')} />
-            {optimisticPin ? 'Pinned' : 'Pin'}
+            <span className="hidden sm:inline">{optimisticPin ? 'Pinned' : 'Pin'}</span>
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={handleToggleFav}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleToggleFav}
+            aria-label={optimisticFav ? 'Favorited' : 'Favorite'}
+            className="w-8 px-0 sm:w-auto sm:px-3.5"
+          >
             <Heart className={cn('h-4 w-4', optimisticFav && 'fill-rose-500 text-rose-500')} />
-            {optimisticFav ? 'Favorited' : 'Favorite'}
+            <span className="hidden sm:inline">{optimisticFav ? 'Favorited' : 'Favorite'}</span>
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => openEditLink(link)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => openEditLink(link)}
+            className="hidden sm:inline-flex"
+          >
             <SquarePen className="h-4 w-4" />
             Edit
           </Button>
@@ -159,83 +383,68 @@ export function LinkDetailClient({ link, linkedTasks }: { link: SavedLink; linke
             variant="outline"
             size="sm"
             onClick={() => setDeleteOpen(true)}
-            className="text-red-600 hover:text-red-700 dark:text-red-400"
+            className="hidden text-red-600 hover:text-red-700 dark:text-red-400 sm:inline-flex"
           >
             <Trash2 className="h-4 w-4" />
             Delete
           </Button>
-          <Button size="sm" asChild>
-            <a href={link.url} target="_blank" rel="noopener noreferrer">
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                aria-label="More link actions"
+                className="sm:hidden"
+              >
+                <Ellipsis className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => openEditLink(link)}>
+                <SquarePen className="h-4 w-4" />
+                Edit details
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => setDeleteOpen(true)}
+                className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete link
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Button size="sm" asChild className="px-3 sm:px-3.5">
+            <a
+              href={link.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open on ${platformName}`}
+            >
               <ArrowUpRight className="h-4 w-4" />
-              Open on {platformName}
+              <span className="sm:hidden">Open</span>
+              <span className="hidden sm:inline">Open on {platformName}</span>
             </a>
           </Button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="min-w-0 space-y-6 lg:col-span-2">
-          <Card className="overflow-hidden">
-            <div className="grid sm:grid-cols-[220px_1fr]">
-              <LinkThumbnail
-                thumbnailUrl={link.thumbnailUrl}
-                title={displayTitle}
-                sourceType={link.sourceType}
-                platform={link.platform}
-                sourceName={link.sourceName}
-                sourceIcon={link.sourceIcon}
-                sourceColor={link.sourceColor}
-                url={link.url}
-                className="aspect-video sm:aspect-auto sm:h-full border-b sm:border-b-0 sm:border-r border-border"
-              />
-              <div className="p-5 space-y-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <SourceBadge
-                    sourceName={link.sourceName}
-                    sourceIcon={link.sourceIcon}
-                    sourceColor={link.sourceColor}
-                    platform={link.platform}
-                    sourceType={link.sourceType}
-                    url={link.url}
-                  />
-                  <Link
-                    href={`/collections/${link.collectionId}`}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium"
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: link.collectionColor }}
-                    />
-                    {link.collectionName}
-                  </Link>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    Saved {format(new Date(link.createdAt), 'MMM d, yyyy')}
-                  </span>
-                </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[260px_1fr] lg:items-start">
+        <div className="lg:sticky lg:top-20">
+          <LinkMediaCard
+            link={link}
+            displayTitle={displayTitle}
+            platformName={platformName}
+            videoAction={videoAction}
+            onPlayVideo={openPlayVideo}
+          />
+        </div>
 
-                <h1 className="text-lg font-semibold tracking-tight">{displayTitle}</h1>
-
-                <a
-                  href={link.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block truncate font-mono text-xs text-foreground underline-offset-4 hover:underline"
-                >
-                  {link.url}
-                </a>
-
-                {link.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {link.tags.map(tag => (
-                      <Badge key={tag.id} variant="secondary">
-                        #{tag.name}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </Card>
+        <div className="min-w-0 space-y-6">
+          <LinkDetailsCard link={link} displayTitle={displayTitle} />
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
@@ -272,9 +481,6 @@ export function LinkDetailClient({ link, linkedTasks }: { link: SavedLink; linke
               />
             </CardContent>
           </Card>
-        </div>
-
-        <div className="space-y-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
               <div>
@@ -293,17 +499,10 @@ export function LinkDetailClient({ link, linkedTasks }: { link: SavedLink; linke
             <CardContent className="space-y-2.5">
               {linkedTasks.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-border p-5 text-center">
-                  <p className="text-xs text-muted-foreground">No tasks linked yet.</p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="mt-3"
-                    onClick={() => openCreateTask({ defaultLinkId: link.id })}
-                  >
-                    <CircleFadingPlus className="h-3.5 w-3.5" />
-                    Add task
-                  </Button>
+                  <p className="text-xs font-medium text-muted-foreground">No tasks linked yet.</p>
+                  <p className="mt-1 text-[11px] text-muted-foreground/80">
+                    Use Add task above to create a follow-up from this link.
+                  </p>
                 </div>
               ) : (
                 linkedTasks.map(task => {

@@ -6,12 +6,12 @@ import { formatDistanceToNow } from 'date-fns';
 import {
   ArrowUpRight,
   CircleFadingPlus,
-  CircleCheck,
   Ellipsis,
   Heart,
   LibraryBig,
   NotebookPen,
   Pin,
+  Play,
   SquarePen,
   Trash2,
 } from 'lucide-react';
@@ -19,10 +19,10 @@ import { toast } from '@/components/ui/toast';
 import { useLinkMutations } from '@/hooks/api/use-vault';
 import { CollectionIcon } from '@/components/collections/collection-icon';
 import { getLinkDisplayTitle, getPlatformLabel } from '@/lib/utils/source';
+import { resolveVideoPlayAction } from '@/lib/utils/video-embed';
 import { useVaultActions } from '@/components/vault/vault-action-context';
 import type { Collection, SavedLink } from '@/types';
 import { cn } from '@/lib/utils';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -48,47 +48,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { LinkThumbnail } from '@/components/links/link-thumbnail';
-import { SourceBadge } from '@/components/links/source-badge';
-
-function stripMarkdownPreview(notes: string | null | undefined): string {
-  if (!notes) return '';
-  return notes
-    .replace(/^#{1,3}\s+/gm, '')
-    .replace(/[*_`>]/g, '')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function TaskStatusSummary({ link }: { link: SavedLink }) {
-  if (link.tasks.length === 0) return null;
-
-  const todoCount = link.tasks.filter(t => t.status === 'todo').length;
-  const inProgressCount = link.tasks.filter(t => t.status === 'in_progress').length;
-  const doneCount = link.tasks.filter(t => t.status === 'done').length;
-
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-      {inProgressCount > 0 && (
-        <Badge variant="default" className="text-[11px] px-1.5 py-0">
-          {inProgressCount} in progress
-        </Badge>
-      )}
-      {todoCount > 0 && (
-        <Badge variant="warning" className="text-[11px] px-1.5 py-0">
-          {todoCount} todo
-        </Badge>
-      )}
-      {doneCount > 0 && (
-        <Badge variant="success" className="text-[11px] px-1.5 py-0">
-          <CircleCheck className="h-3 w-3" />
-          {doneCount} done
-        </Badge>
-      )}
-    </div>
-  );
-}
+import { LinkThumbnail, ThumbnailPlayButton } from '@/components/links/link-thumbnail';
 
 export function LinkCard({
   link,
@@ -99,8 +59,13 @@ export function LinkCard({
   collections: Collection[];
   viewMode?: 'grid' | 'list';
 }) {
-  const { openEditLink, openEditNotes, openCreateTask, openCreateCollectionAndSelect } =
-    useVaultActions();
+  const {
+    openEditLink,
+    openEditNotes,
+    openPlayVideo,
+    openCreateTask,
+    openCreateCollectionAndSelect,
+  } = useVaultActions();
   const { toggleFavoriteLink, togglePinLink, moveLinkCollection, deleteLink } = useLinkMutations();
 
   const [favOverride, setFavOverride] = React.useState<{
@@ -124,7 +89,10 @@ export function LinkCard({
 
   const displayTitle = getLinkDisplayTitle(link.title, link.url);
   const platformName = getPlatformLabel(link.platform, link.url);
-  const notesPreview = stripMarkdownPreview(link.notes);
+  const videoAction = React.useMemo(
+    () => resolveVideoPlayAction(link.url, link.sourceType, platformName),
+    [link.url, link.sourceType, platformName]
+  );
   const savedAgo = formatDistanceToNow(new Date(link.createdAt), {
     addSuffix: true,
   });
@@ -183,14 +151,14 @@ export function LinkCard({
     }
   };
 
-  const actionMenu = (
+  const renderActionMenu = (triggerClassName?: string) => (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="h-7 w-7 shrink-0"
+          className={cn('h-7 w-7 shrink-0', triggerClassName)}
           aria-label={`Actions for ${displayTitle}`}
         >
           <Ellipsis className="h-4 w-4" />
@@ -198,6 +166,12 @@ export function LinkCard({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuLabel>Actions</DropdownMenuLabel>
+        {videoAction?.mode === 'inline' && openPlayVideo && (
+          <DropdownMenuItem onSelect={() => openPlayVideo(link)}>
+            <Play className="h-4 w-4" />
+            Play video
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild>
           <a href={link.url} target="_blank" rel="noopener noreferrer">
             <ArrowUpRight className="h-4 w-4" />
@@ -326,9 +300,9 @@ export function LinkCard({
   if (viewMode === 'list') {
     return (
       <>
-        <article className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-foreground/25 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3 min-w-0 flex-1">
-            <Link href={`/library/${link.id}`} className="shrink-0">
+        <article className="group flex items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5 shadow-2xs transition-colors hover:border-foreground/25 sm:gap-4 sm:px-4 sm:py-3">
+          <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-border/70 bg-muted sm:h-16 sm:w-16">
+            <Link href={`/library/${link.id}`} className="block h-full w-full">
               <LinkThumbnail
                 thumbnailUrl={link.thumbnailUrl}
                 title={displayTitle}
@@ -339,86 +313,76 @@ export function LinkCard({
                 sourceColor={link.sourceColor}
                 url={link.url}
                 compact
-                className="h-16 w-16 rounded-lg border border-border"
+                className="h-full w-full"
               />
             </Link>
+            {videoAction && (videoAction.mode === 'external' || openPlayVideo) && (
+              <ThumbnailPlayButton
+                title={displayTitle}
+                hasThumbnail={Boolean(link.thumbnailUrl)}
+                compact
+                href={videoAction.mode === 'external' ? link.url : undefined}
+                providerLabel={
+                  videoAction.mode === 'external' ? videoAction.providerLabel : undefined
+                }
+                onClick={
+                  videoAction.mode === 'inline' && openPlayVideo
+                    ? e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openPlayVideo(link);
+                      }
+                    : undefined
+                }
+              />
+            )}
+          </div>
 
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <Link
-                  href={`/library/${link.id}`}
-                  className="text-[15px] font-semibold tracking-tight text-foreground hover:opacity-75 truncate max-w-full"
-                >
-                  {displayTitle}
-                </Link>
-                <SourceBadge
-                  sourceName={link.sourceName}
-                  sourceIcon={link.sourceIcon}
-                  sourceColor={link.sourceColor}
-                  platform={link.platform}
-                  sourceType={link.sourceType}
-                  url={link.url}
-                />
-                <Link
-                  href={`/collections/${link.collectionId}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:opacity-80"
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: link.collectionColor }}
+          <div className="min-w-0 flex-1">
+            <Link
+              href={`/library/${link.id}`}
+              className="block text-sm font-semibold leading-snug tracking-tight text-foreground line-clamp-2 transition-opacity hover:opacity-75 sm:line-clamp-1 sm:text-[15px]"
+            >
+              {displayTitle}
+            </Link>
+
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground sm:gap-x-2 sm:text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-foreground/80">
+                {link.sourceIcon ? (
+                  <CollectionIcon
+                    name={link.sourceIcon}
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={link.sourceColor ? { color: link.sourceColor } : undefined}
                   />
-                  {link.collectionName}
-                </Link>
-                {optimisticPin && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                    <Pin className="h-2.5 w-2.5 fill-current" />
-                    Pinned
+                ) : null}
+                <span>{platformName}</span>
+              </span>
+              <span aria-hidden="true">·</span>
+              <Link
+                href={`/collections/${link.collectionId}`}
+                className="inline-flex min-w-0 items-center gap-1.5 transition-colors hover:text-foreground"
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: link.collectionColor }}
+                />
+                <span className="max-w-35 truncate sm:max-w-50">{link.collectionName}</span>
+              </Link>
+              <span aria-hidden="true">·</span>
+              <span className="shrink-0 tabular-nums">{savedAgo}</span>
+              {optimisticPin && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
+                    <Pin className="h-3 w-3 fill-current" />
+                    <span>Pinned</span>
                   </span>
-                )}
-              </div>
-
-              {notesPreview ? (
-                <p className="line-clamp-1 text-xs text-muted-foreground">{notesPreview}</p>
-              ) : (
-                <p className="truncate font-mono text-[11px] text-muted-foreground">{link.url}</p>
+                </>
               )}
-
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <span className="text-[11px] text-muted-foreground tabular-nums">
-                  Saved {savedAgo}
-                </span>
-                {link.tags.slice(0, 3).map(tag => (
-                  <span
-                    key={tag.id}
-                    className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground"
-                  >
-                    #{tag.name}
-                  </span>
-                ))}
-                {link.tags.length > 3 && (
-                  <span className="text-[11px] text-muted-foreground">+{link.tags.length - 3}</span>
-                )}
-                <TaskStatusSummary link={link} />
-              </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-1 shrink-0">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={handleTogglePin}
-              aria-label={optimisticPin ? 'Unpin from collection' : 'Pin in collection'}
-              title={optimisticPin ? 'Unpin from collection' : 'Pin to top of collection'}
-            >
-              <Pin
-                className={cn(
-                  'h-4 w-4',
-                  optimisticPin ? 'fill-amber-500 text-amber-500' : 'text-muted-foreground'
-                )}
-              />
-            </Button>
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             <Button
               type="button"
               variant="ghost"
@@ -426,47 +390,28 @@ export function LinkCard({
               onClick={handleToggleFavorite}
               aria-label={optimisticFav ? 'Remove from Favorites' : 'Add to Favorites'}
               title={optimisticFav ? 'Remove from Favorites' : 'Add to Favorites'}
+              className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground"
             >
-              <Heart
-                className={cn(
-                  'h-4 w-4',
-                  optimisticFav ? 'fill-rose-500 text-rose-500' : 'text-muted-foreground'
-                )}
-              />
+              <Heart className={cn('h-4 w-4', optimisticFav && 'fill-rose-500 text-rose-500')} />
             </Button>
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              onClick={() => openEditNotes(link)}
-              aria-label="Edit notes"
-              title="Add or edit notes"
-            >
-              <NotebookPen className="h-4 w-4 text-muted-foreground" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => openCreateTask({ defaultLinkId: link.id })}
-              aria-label="Create task from link"
-              title="Create task"
-            >
-              <CircleFadingPlus className="h-4 w-4 text-muted-foreground" />
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
               asChild
-              className="h-8 px-2.5 text-xs"
+              className="hidden h-8 w-8 rounded-full text-muted-foreground hover:text-foreground sm:inline-flex"
+              title={`Open on ${platformName}`}
             >
-              <a href={link.url} target="_blank" rel="noopener noreferrer">
-                <ArrowUpRight className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Open</span>
+              <a
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Open ${displayTitle} on ${platformName}`}
+              >
+                <ArrowUpRight className="h-4 w-4" />
               </a>
             </Button>
-            {actionMenu}
+            {renderActionMenu('h-8 w-8 rounded-full text-muted-foreground hover:text-foreground')}
           </div>
         </article>
         {dialogs}
@@ -474,11 +419,16 @@ export function LinkCard({
     );
   }
 
+  const hasThumbnail = Boolean(link.thumbnailUrl);
+
   return (
     <>
-      <article className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-foreground/25">
-        <div className="relative">
-          <Link href={`/library/${link.id}`} className="block">
+      <article className="group relative w-full overflow-hidden rounded-2xl border border-border/70 bg-card shadow-xs transition-all duration-200 hover:border-foreground/30 hover:shadow-md">
+        <div
+          className="relative aspect-4/5 w-full overflow-hidden bg-muted"
+          style={{ aspectRatio: '4 / 5' }}
+        >
+          <Link href={`/library/${link.id}`} className="block h-full w-full">
             <LinkThumbnail
               thumbnailUrl={link.thumbnailUrl}
               title={displayTitle}
@@ -488,134 +438,127 @@ export function LinkCard({
               sourceIcon={link.sourceIcon}
               sourceColor={link.sourceColor}
               url={link.url}
-              className="aspect-[16/10] w-full border-b border-border"
+              className="h-full w-full"
+              imageClassName="transition-transform duration-300 group-hover:scale-105"
             />
           </Link>
 
-          <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleTogglePin}
-              aria-label={optimisticPin ? 'Unpin from collection' : 'Pin in collection'}
-              title={optimisticPin ? 'Pinned in collection' : 'Pin to top of collection'}
+          <div
+            className={cn(
+              'pointer-events-none absolute inset-0',
+              hasThumbnail
+                ? 'bg-linear-to-t from-black/85 via-black/15 to-black/30'
+                : 'bg-linear-to-t from-card via-card/30 to-transparent'
+            )}
+          />
+
+          <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5">
+            <span
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-full border shadow-xs backdrop-blur-sm transition-all active:scale-95 hover:scale-105 cursor-pointer',
-                optimisticPin
-                  ? 'border-amber-500/40 bg-amber-50/95 text-amber-600 dark:bg-amber-950/80 dark:text-amber-400'
-                  : 'border-border bg-card/90 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-md',
+                hasThumbnail
+                  ? 'border-white/20 bg-black/55 text-white'
+                  : 'border-border bg-card/90 text-foreground'
               )}
             >
-              <Pin className={cn('h-3.5 w-3.5', optimisticPin && 'fill-current')} />
-            </button>
+              {link.sourceIcon ? (
+                <CollectionIcon
+                  name={link.sourceIcon}
+                  className="h-3 w-3 shrink-0"
+                  style={link.sourceColor ? { color: link.sourceColor } : undefined}
+                />
+              ) : null}
+              <span>{platformName}</span>
+            </span>
+
+            {optimisticPin && (
+              <span
+                aria-label="Pinned"
+                title="Pinned in collection"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-amber-400/50 bg-amber-500/90 text-white backdrop-blur-md"
+              >
+                <Pin className="h-3 w-3 fill-current" />
+              </span>
+            )}
+          </div>
+
+          <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleToggleFavorite}
               aria-label={optimisticFav ? 'Remove from Favorites' : 'Add to Favorites'}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card/90 shadow-xs backdrop-blur-sm transition-transform active:scale-95 hover:scale-105 cursor-pointer"
+              className={cn(
+                'flex h-8 w-8 items-center justify-center rounded-full border shadow-xs backdrop-blur-md transition-all active:scale-95 hover:scale-105 cursor-pointer',
+                hasThumbnail
+                  ? 'border-white/20 bg-black/55 text-white hover:bg-black/80'
+                  : 'border-border bg-card/90 text-muted-foreground hover:text-foreground'
+              )}
             >
               <Heart
                 className={cn(
                   'h-4 w-4',
-                  optimisticFav ? 'fill-rose-500 text-rose-500' : 'text-muted-foreground'
+                  optimisticFav
+                    ? 'fill-rose-500 text-rose-500'
+                    : hasThumbnail
+                      ? 'text-white'
+                      : 'text-muted-foreground'
                 )}
               />
             </button>
+
+            {renderActionMenu(
+              cn(
+                'h-8 w-8 rounded-full border shadow-xs backdrop-blur-md transition-colors',
+                hasThumbnail
+                  ? 'border-white/20 bg-black/55 text-white hover:bg-black/80 hover:text-white'
+                  : 'border-border bg-card/90 text-muted-foreground hover:bg-muted hover:text-foreground'
+              )
+            )}
           </div>
 
-          <Link
-            href={`/collections/${link.collectionId}`}
-            className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full border border-border bg-card/92 px-2.5 py-0.5 text-[11px] font-medium text-foreground backdrop-blur-sm shadow-2xs"
-          >
-            <span
-              className="h-2 w-2 rounded-full shrink-0"
-              style={{ backgroundColor: link.collectionColor }}
+          {videoAction && (videoAction.mode === 'external' || openPlayVideo) && (
+            <ThumbnailPlayButton
+              title={displayTitle}
+              hasThumbnail={hasThumbnail}
+              href={videoAction.mode === 'external' ? link.url : undefined}
+              providerLabel={
+                videoAction.mode === 'external' ? videoAction.providerLabel : undefined
+              }
+              onClick={
+                videoAction.mode === 'inline' && openPlayVideo
+                  ? e => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openPlayVideo(link);
+                    }
+                  : undefined
+              }
             />
-            <span className="truncate max-w-[140px]">{link.collectionName}</span>
-          </Link>
+          )}
 
-          <SourceBadge
-            sourceName={link.sourceName}
-            sourceIcon={link.sourceIcon}
-            sourceColor={link.sourceColor}
-            platform={link.platform}
-            sourceType={link.sourceType}
-            url={link.url}
-            className="absolute bottom-2.5 right-2.5 bg-card/92 backdrop-blur-sm shadow-2xs"
-          />
-        </div>
-
-        <div className="flex flex-1 flex-col p-4 space-y-2.5">
-          <div className="flex items-start justify-between gap-2">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 p-3.5">
             <Link
               href={`/library/${link.id}`}
-              className="text-[15px] font-semibold leading-snug tracking-tight text-foreground hover:opacity-75 line-clamp-2"
+              className={cn(
+                'pointer-events-auto block text-sm font-semibold leading-snug tracking-tight line-clamp-2 transition-opacity hover:opacity-85',
+                hasThumbnail ? 'text-white' : 'text-foreground'
+              )}
             >
               {displayTitle}
             </Link>
-            {actionMenu}
-          </div>
-
-          {notesPreview ? (
-            <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-              {notesPreview}
-            </p>
-          ) : (
-            <p className="text-xs italic text-muted-foreground/80">No personal notes yet</p>
-          )}
-
-          {link.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {link.tags.slice(0, 4).map(tag => (
-                <span
-                  key={tag.id}
-                  className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground"
-                >
-                  #{tag.name}
-                </span>
-              ))}
-              {link.tags.length > 4 && (
-                <span className="text-[11px] text-muted-foreground">+{link.tags.length - 4}</span>
+            <div
+              className={cn(
+                'mt-1.5 flex items-center gap-1.5 text-[11px]',
+                hasThumbnail ? 'text-white/75' : 'text-muted-foreground'
               )}
-            </div>
-          )}
-
-          <TaskStatusSummary link={link} />
-
-          <div className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-3">
-            <span className="text-[11px] text-muted-foreground tabular-nums">{savedAgo}</span>
-
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => openEditNotes(link)}
-                className="h-7 px-2 text-xs"
-              >
-                <NotebookPen className="h-3.5 w-3.5" />
-                Notes
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => openCreateTask({ defaultLinkId: link.id })}
-                className="h-7 px-2 text-xs"
-              >
-                <CircleFadingPlus className="h-3.5 w-3.5" />
-                Task
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                asChild
-                className="h-7 px-2 text-xs"
-              >
-                <a href={link.url} target="_blank" rel="noopener noreferrer">
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </a>
-              </Button>
+            >
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: link.collectionColor }}
+              />
+              <span className="truncate">{link.collectionName}</span>
+              <span aria-hidden="true">·</span>
+              <span className="shrink-0 tabular-nums">{savedAgo}</span>
             </div>
           </div>
         </div>
