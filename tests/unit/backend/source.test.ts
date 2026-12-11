@@ -3,6 +3,7 @@ import {
   getLinkDisplayTitle,
   matchSourceForUrl,
   normalizeSourceUrl,
+  parseSocialDescription,
   validateSafeImageUrl,
 } from '@/lib/utils/source';
 import type { Source } from '@/types';
@@ -134,5 +135,22 @@ describe('Multi-Source URL Classification & Thumbnail Helpers', () => {
     expect(matchSourceForUrl(SAMPLE_SOURCE_URLS.youtubeShort, sources)?.id).toBe('src-yt');
     expect(matchSourceForUrl('https://paulgraham.com/greatwork.html', sources)?.id).toBe('src-web');
     expect(matchSourceForUrl('not-a-url', sources)).toBeUndefined();
+  });
+
+  it('parses Instagram likes, comments, creator, date, and caption from OpenGraph descriptions', () => {
+    expect(
+      parseSocialDescription(
+        '172K likes, 2,256 comments - dylan2045ad on December 6, 2026: "S.I about to give us 11D, even though we’re only wired for 3D.".'
+      )
+    ).toEqual({
+      likes: '172K',
+      comments: '2,256',
+      author: '@dylan2045ad',
+      postedAt: 'December 6, 2026',
+      caption: 'S.I about to give us 11D, even though we’re only wired for 3D.',
+    });
+
+    expect(parseSocialDescription('A regular article summary')).toBeNull();
+    expect(parseSocialDescription(null)).toBeNull();
   });
 });

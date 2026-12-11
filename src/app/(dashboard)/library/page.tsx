@@ -10,8 +10,20 @@ export const metadata: Metadata = {
   title: 'Library',
 };
 
-async function LibraryContent() {
-  const user = await requireUser();
+async function LibraryContent({
+  searchParams,
+}: {
+  searchParams: PageProps<'/library'>['searchParams'];
+}) {
+  const [resolvedSearchParams, user] = await Promise.all([searchParams, requireUser()]);
+  const initialSourceIds =
+    typeof resolvedSearchParams.source === 'string'
+      ? resolvedSearchParams.source
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean)
+      : [];
+
   const [links, collections, tags] = await Promise.all([
     getUserLinks(user.id),
     getUserCollections(user.id),
@@ -24,15 +36,21 @@ async function LibraryContent() {
         heading="Library"
         subheading="Browse, filter, and annotate saved videos, posts, and reading material."
       />
-      <LinkBrowser links={links} collections={collections} tags={tags} />
+      <LinkBrowser
+        key={initialSourceIds.join(',') || 'all'}
+        links={links}
+        collections={collections}
+        tags={tags}
+        initialSourceIds={initialSourceIds}
+      />
     </div>
   );
 }
 
-export default function LibraryPage() {
+export default function LibraryPage(props: PageProps<'/library'>) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <LibraryContent />
+      <LibraryContent searchParams={props.searchParams} />
     </Suspense>
   );
 }

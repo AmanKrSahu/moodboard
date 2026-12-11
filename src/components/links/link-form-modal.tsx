@@ -519,13 +519,13 @@ function LinkFormModalInner({
                 </SelectItem>
                 {sources.map(src => (
                   <SelectItem key={src.id} value={src.id}>
-                    <span className="flex items-center gap-2">
+                    <span className="flex w-full min-w-0 items-center gap-2">
                       <CollectionIcon
                         name={src.icon}
                         className="h-3.5 w-3.5 shrink-0"
                         style={{ color: src.color }}
                       />
-                      <span>{src.name}</span>
+                      <span className="min-w-0 flex-1 truncate">{src.name}</span>
                     </span>
                   </SelectItem>
                 ))}
@@ -598,13 +598,13 @@ function LinkFormModalInner({
             <SelectContent>
               {collections.map(col => (
                 <SelectItem key={col.id} value={col.id}>
-                  <span className="flex items-center gap-2">
+                  <span className="flex w-full min-w-0 items-center gap-2">
                     <CollectionIcon
                       name={col.icon}
                       className="h-3.5 w-3.5 shrink-0"
                       style={{ color: col.color }}
                     />
-                    <span>{col.name}</span>
+                    <span className="min-w-0 flex-1 truncate">{col.name}</span>
                   </span>
                 </SelectItem>
               ))}

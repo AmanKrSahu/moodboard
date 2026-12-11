@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { Collection, SavedLink } from '@/types';
 
 const mockCollections: Collection[] = [
@@ -73,7 +73,32 @@ const mockLinks: SavedLink[] = [
 vi.mock('@/components/vault/vault-action-context', () => ({
   useVaultActions: () => ({
     collections: mockCollections,
-    sources: [],
+    sources: [
+      {
+        id: 'src-yt',
+        userId: 'u1',
+        name: 'YouTube',
+        sourceType: null,
+        domains: 'youtube.com',
+        icon: 'Play',
+        color: '#EF4444',
+        linkCount: 1,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: 'src-sub',
+        userId: 'u1',
+        name: 'Substack',
+        sourceType: null,
+        domains: 'substack.com',
+        icon: 'Newspaper',
+        color: '#F97316',
+        linkCount: 1,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ],
     openAddLink: vi.fn(),
     openQuickCapture: vi.fn(),
     openEditLink: vi.fn(),
@@ -126,5 +151,45 @@ describe('LinkBrowser collection pinning sort', () => {
         unpinnedHeading.compareDocumentPosition(pinnedHeading) & Node.DOCUMENT_POSITION_FOLLOWING
       )
     ).toBe(true);
+  });
+
+  it('preselects the source filter when initialSourceId is provided', () => {
+    render(
+      <LinkBrowser
+        links={mockLinks}
+        collections={mockCollections}
+        tags={[]}
+        initialSourceId="src-yt"
+      />
+    );
+
+    expect(screen.getByText('Newer Unpinned Video')).toBeInTheDocument();
+    expect(screen.queryByText('Older Pinned Article')).not.toBeInTheDocument();
+    expect(screen.getByText(/showing 1 of 2 links/i)).toBeInTheDocument();
+  });
+
+  it('supports multi-select filtering across categories and sources', () => {
+    render(
+      <LinkBrowser
+        links={mockLinks}
+        collections={mockCollections}
+        tags={[]}
+        initialSourceIds={['src-yt', 'src-sub']}
+      />
+    );
+
+    expect(screen.getByText(/showing 2 of 2 links/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^filters/i }));
+    const categoryTrigger = screen.getByRole('combobox', { name: 'All categories' });
+    fireEvent.click(categoryTrigger);
+    fireEvent.click(screen.getByRole('option', { name: 'Reels & Video' }));
+
+    expect(screen.getByText('Newer Unpinned Video')).toBeInTheDocument();
+    expect(screen.queryByText('Older Pinned Article')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('option', { name: 'Reading Material' }));
+    expect(screen.getByText('Older Pinned Article')).toBeInTheDocument();
+    expect(categoryTrigger).toHaveTextContent('2 selected');
   });
 });
