@@ -16,7 +16,7 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      'group flex h-9 w-full items-center justify-between gap-2 rounded-full border border-input bg-background px-3.5 py-1.5 text-sm text-foreground shadow-2xs transition-colors focus:outline-none focus:ring-2 focus:ring-ring/40 focus:border-ring disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer [&>span]:line-clamp-1',
+      'group flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-full border border-input bg-background px-3.5 py-1.5 text-sm text-foreground shadow-2xs transition-colors focus:outline-none focus:ring-2 focus:ring-ring/40 focus:border-ring disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate [&>span]:text-left',
       className
     )}
     {...props}
@@ -32,13 +32,16 @@ SelectTrigger.displayName = SelectPrimitive.Trigger.displayName;
 const SelectContent = React.forwardRef<
   React.ComponentRef<typeof SelectPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
->(({ className, children, position = 'popper', ...props }, ref) => (
+>(({ className, children, position = 'popper', collisionPadding = 12, ...props }, ref) => (
   <SelectPrimitive.Portal>
     <SelectPrimitive.Content
       ref={ref}
+      collisionPadding={collisionPadding}
       className={cn(
-        'no-scrollbar relative z-50 max-h-[min(18rem,var(--radix-select-content-available-height))] min-w-[8rem] overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-lg',
-        position === 'popper' && 'data-[side=bottom]:translate-y-1 data-[side=top]:-translate-y-1',
+        'no-scrollbar relative z-50 max-h-[min(18rem,var(--radix-select-content-available-height))] max-w-[var(--radix-select-content-available-width)] overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-lg',
+        position === 'popper'
+          ? 'w-[var(--radix-select-trigger-width)] data-[side=bottom]:translate-y-1 data-[side=top]:-translate-y-1'
+          : 'min-w-[8rem]',
         className
       )}
       position={position}
@@ -47,7 +50,7 @@ const SelectContent = React.forwardRef<
       <SelectPrimitive.Viewport
         className={cn(
           'no-scrollbar max-h-[min(17.5rem,var(--radix-select-content-available-height))] overflow-y-auto p-1',
-          position === 'popper' && 'w-full min-w-[var(--radix-select-trigger-width)]'
+          position === 'popper' && 'w-full'
         )}
       >
         {children}
@@ -64,7 +67,7 @@ const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex w-full cursor-pointer select-none items-center rounded-md py-1.5 pl-8 pr-2.5 text-sm outline-none focus:bg-muted/70 focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      'relative flex w-full min-w-0 cursor-pointer select-none items-center rounded-md py-1.5 pl-8 pr-2.5 text-sm outline-none focus:bg-muted/70 focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:truncate',
       className
     )}
     {...props}

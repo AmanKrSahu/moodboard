@@ -308,8 +308,8 @@ export function AppShell({ user, children }: { user?: User | null; children: Rea
           </React.Suspense>
         )}
 
-        <main className="flex-1 overflow-y-auto overscroll-y-contain px-4 py-6 sm:px-6 lg:overflow-visible lg:px-8 lg:py-7 lg:pb-10">
-          <div className="mx-auto w-full max-w-6xl">{children}</div>
+        <main className="flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain px-4 py-6 sm:px-6 lg:overflow-visible lg:px-8 lg:py-7 lg:pb-10">
+          <div className="mx-auto w-full min-w-0 max-w-6xl">{children}</div>
         </main>
       </div>
 

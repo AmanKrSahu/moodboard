@@ -272,13 +272,13 @@ export function LinkCard({
             <SelectContent>
               {collections.map(c => (
                 <SelectItem key={c.id} value={c.id}>
-                  <span className="flex items-center gap-2">
+                  <span className="flex w-full min-w-0 items-center gap-2">
                     <CollectionIcon
                       name={c.icon}
                       className="h-3.5 w-3.5 shrink-0"
                       style={{ color: c.color }}
                     />
-                    <span>{c.name}</span>
+                    <span className="min-w-0 flex-1 truncate">{c.name}</span>
                   </span>
                 </SelectItem>
               ))}

@@ -66,7 +66,7 @@ function CompactLinkRow({ link }: { link: SavedLink }) {
   const platformName = link.sourceName?.trim() || getPlatformLabel(link.platform, link.url);
   return (
     <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-2.5 transition-colors hover:border-foreground/25">
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <Link href={`/library/${link.id}`} className="shrink-0">
           <LinkThumbnail
             thumbnailUrl={link.thumbnailUrl}
@@ -81,7 +81,7 @@ function CompactLinkRow({ link }: { link: SavedLink }) {
             className="h-12 w-12 rounded-lg border border-border"
           />
         </Link>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <Link
             href={`/library/${link.id}`}
             className="block truncate text-sm font-medium text-foreground hover:opacity-75"
@@ -143,25 +143,25 @@ function CompactTaskRow({
 
   return (
     <div className="flex items-start justify-between gap-3 rounded-lg border border-border bg-background p-2.5">
-      <div className="flex items-start gap-2.5 min-w-0">
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
         {task.status !== 'done' && onComplete ? (
           <button
             type="button"
             onClick={() => onComplete(task.id)}
             aria-label={`Mark "${task.title}" done`}
-            className="mt-0.5 text-muted-foreground hover:text-emerald-600 cursor-pointer"
+            className="mt-0.5 shrink-0 text-muted-foreground hover:text-emerald-600 cursor-pointer"
           >
             <Timer className="h-4 w-4" />
           </button>
         ) : (
           <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
         )}
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <button
             type="button"
             onClick={() => openEditTask(task)}
             className={cn(
-              'block truncate text-left text-sm font-medium hover:opacity-75 cursor-pointer',
+              'block w-full truncate text-left text-sm font-medium hover:opacity-75 cursor-pointer',
               task.status === 'done' && 'line-through text-muted-foreground'
             )}
           >
@@ -437,8 +437,8 @@ export function DashboardClient({
                 No links or tasks matched &ldquo;{globalQuery}&rdquo;.
               </p>
             ) : (
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="min-w-0 space-y-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     Matching Links
                   </h3>
@@ -450,7 +450,7 @@ export function DashboardClient({
                       .map(l => <CompactLinkRow key={l.id} link={l} />)
                   )}
                 </div>
-                <div className="space-y-2">
+                <div className="min-w-0 space-y-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     Matching Tasks
                   </h3>
@@ -506,20 +506,23 @@ export function DashboardClient({
         })}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <div className="flex items-center gap-2">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <CardTitle>Recent Links</CardTitle>
               {data.stats.unannotatedLinks > 0 && (
-                <Badge variant="secondary" className="text-[11px] font-normal tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="shrink-0 text-[11px] font-normal tabular-nums"
+                >
                   {data.stats.unannotatedLinks} without notes
                 </Badge>
               )}
             </div>
             <Link
               href="/library"
-              className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
             >
               Library
               <ArrowRight className="h-3.5 w-3.5" />
@@ -539,18 +542,21 @@ export function DashboardClient({
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <div className="flex items-center gap-2">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <CardTitle>Action Queue</CardTitle>
               {totalTasks > 0 && (
-                <Badge variant="secondary" className="text-[11px] font-normal tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="shrink-0 text-[11px] font-normal tabular-nums"
+                >
                   {data.stats.completedTasks}/{totalTasks} done
                 </Badge>
               )}
             </div>
             <Link
               href="/tasks"
-              className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
             >
               Tasks
               <ArrowRight className="h-3.5 w-3.5" />
@@ -572,7 +578,7 @@ export function DashboardClient({
         </Card>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="flex flex-col">
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
             <CardTitle>Library Breakdown</CardTitle>

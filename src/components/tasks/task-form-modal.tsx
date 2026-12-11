@@ -119,7 +119,7 @@ function TaskFormModalInner({
         <DialogDescription>Add details, status, and due date.</DialogDescription>
       </DialogHeader>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="min-w-0 space-y-4">
         <div className="space-y-1.5">
           <Label htmlFor="task-title" required>
             Title
@@ -171,13 +171,15 @@ function TaskFormModalInner({
               ) : (
                 links.map(item => (
                   <SelectItem key={item.id} value={item.id}>
-                    <span className="flex items-center gap-2">
+                    <span className="flex w-full min-w-0 items-center gap-2">
                       <SourceTypeIcon
                         sourceType={item.sourceType}
                         className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
                       />
-                      <span className="truncate">{getLinkDisplayTitle(item.title, item.url)}</span>
-                      <span className="text-muted-foreground">
+                      <span className="min-w-0 flex-1 truncate">
+                        {getLinkDisplayTitle(item.title, item.url)}
+                      </span>
+                      <span className="max-w-[40%] shrink-0 truncate text-muted-foreground">
                         · {getPlatformLabel(item.platform, item.url)} · {item.collectionName}
                       </span>
                     </span>

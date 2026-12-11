@@ -507,13 +507,13 @@ export function TasksBoard({
                     <SelectItem value="standalone">Standalone tasks (no link)</SelectItem>
                     {collections.map(c => (
                       <SelectItem key={c.id} value={c.id}>
-                        <span className="flex items-center gap-2">
+                        <span className="flex w-full min-w-0 items-center gap-2">
                           <CollectionIcon
                             name={c.icon}
                             className="h-3.5 w-3.5 shrink-0"
                             style={{ color: c.color }}
                           />
-                          <span>{c.name}</span>
+                          <span className="min-w-0 flex-1 truncate">{c.name}</span>
                         </span>
                       </SelectItem>
                     ))}
@@ -532,13 +532,13 @@ export function TasksBoard({
                       <SelectItem value="all">All sources</SelectItem>
                       {sources.map(src => (
                         <SelectItem key={src.id} value={src.id}>
-                          <span className="flex items-center gap-2">
+                          <span className="flex w-full min-w-0 items-center gap-2">
                             <CollectionIcon
                               name={src.icon}
                               className="h-3.5 w-3.5 shrink-0"
                               style={{ color: src.color }}
                             />
-                            <span>{src.name}</span>
+                            <span className="min-w-0 flex-1 truncate">{src.name}</span>
                           </span>
                         </SelectItem>
                       ))}
@@ -573,7 +573,7 @@ export function TasksBoard({
 
       {/* Kanban View */}
       {viewMode === 'kanban' ? (
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {TASK_COLUMNS.map(col => {
             const Icon = col.icon;
             const colTasks = filteredTasks.filter(t => t.status === col.id);
