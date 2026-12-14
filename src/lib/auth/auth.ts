@@ -3,7 +3,11 @@ import { nextCookies } from 'better-auth/next-js';
 import { prismaAdapter } from '@better-auth/prisma-adapter';
 import { getPrisma } from '@/lib/db/prisma';
 import { DEFAULT_AVATAR_URL } from '@/constants/navigation.constant';
-import { seedDefaultCollectionsForUser, seedDefaultSourcesForUser } from '../../../prisma/seed';
+import {
+  seedDefaultCollectionsForUser,
+  seedDefaultProjectsForUser,
+  seedDefaultSourcesForUser,
+} from '../../../prisma/seed';
 
 function createBetterAuthInstance() {
   const secret = process.env.BETTER_AUTH_SECRET;
@@ -65,6 +69,7 @@ function createBetterAuthInstance() {
             await Promise.all([
               seedDefaultCollectionsForUser(prisma, user.id),
               seedDefaultSourcesForUser(prisma, user.id),
+              seedDefaultProjectsForUser(prisma, user.id),
             ]);
           },
         },

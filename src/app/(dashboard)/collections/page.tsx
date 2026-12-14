@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/page-header';
 import { PageSkeleton } from '@/components/layout/page-skeleton';
 
 export const metadata: Metadata = {
-  title: 'My Collections',
+  title: 'Collections',
 };
 
 async function CollectionsContent() {
@@ -16,7 +16,7 @@ async function CollectionsContent() {
 
   return (
     <div className="space-y-6">
-      <PageHeader heading="My Collections" subheading="Group saved Reels by topic." />
+      <PageHeader heading="Collections" subheading="Group saved Reels by topic." />
       <CollectionsGrid collections={collections} />
     </div>
   );

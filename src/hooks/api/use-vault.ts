@@ -6,6 +6,8 @@ import { apiClient, useApiQuery } from '@/hooks/api/use-api';
 import type {
   Collection,
   DashboardData,
+  Project,
+  ProjectStatus,
   SavedLink,
   Source,
   SourceType,
@@ -13,6 +15,7 @@ import type {
   TaskStatus,
 } from '@/types';
 import type { CollectionInput } from '@/lib/validations/collection';
+import type { ProjectInput } from '@/lib/validations/project';
 import type { SourceInput } from '@/lib/validations/source';
 import type { CreateLinkInput, UpdateLinkInput } from '@/lib/validations/link';
 import type { CreateTaskInput, UpdateTaskInput } from '@/lib/validations/task';
@@ -20,6 +23,7 @@ import type { CreateTaskInput, UpdateTaskInput } from '@/lib/validations/task';
 export const VAULT_QUERY_KEYS = {
   dashboard: ['vault', 'dashboard'] as const,
   collections: ['vault', 'collections'] as const,
+  projects: ['vault', 'projects'] as const,
   sources: ['vault', 'sources'] as const,
   links: ['vault', 'links'] as const,
   tasks: ['vault', 'tasks'] as const,
@@ -84,6 +88,53 @@ export function useTasksQuery(initialData: Task[]) {
   return useApiQuery<Task[]>(VAULT_QUERY_KEYS.tasks, '/api/tasks', undefined, {
     initialData: { success: true, data: initialData },
   });
+}
+
+export function useProjectsQuery(initialData?: Project[]) {
+  return useApiQuery<Project[]>(
+    VAULT_QUERY_KEYS.projects,
+    '/api/projects',
+    undefined,
+    initialData ? { initialData: { success: true, data: initialData } } : undefined
+  );
+}
+
+export function useProjectMutations() {
+  const invalidate = useInvalidateVault();
+
+  return {
+    createProject: async (input: ProjectInput) => {
+      const res = await apiClient<{ id: string }>('/api/projects', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      await invalidate();
+      return res;
+    },
+    updateProject: async (id: string, input: ProjectInput) => {
+      const res = await apiClient(`/api/projects/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      });
+      await invalidate();
+      return res;
+    },
+    updateProjectStatus: async (id: string, status: ProjectStatus) => {
+      const res = await apiClient(`/api/projects/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'status', status }),
+      });
+      await invalidate();
+      return res;
+    },
+    deleteProject: async (id: string) => {
+      const res = await apiClient<{ movedCount: number }>(`/api/projects/${id}`, {
+        method: 'DELETE',
+      });
+      await invalidate();
+      return res;
+    },
+  };
 }
 
 export function useSourceMutations() {

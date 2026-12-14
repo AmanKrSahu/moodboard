@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { AlignJustify, PanelLeft } from 'lucide-react';
+import { AlignJustify, Heart, PanelLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { MOBILE_BOTTOM_NAV, SIDEBAR_NAV_GROUPS } from '@/constants/navigation.constant';
 import { useVaultActions } from '@/components/vault/vault-action-context';
@@ -24,6 +24,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   dashboard: 'home',
   collections: 'collections',
   library: 'library',
+  projects: 'projects',
   tasks: 'tasks',
   favorites: 'favorites',
   settings: 'settings',
@@ -36,7 +37,11 @@ function isNavActive(pathname: string | null, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function getBreadcrumbItems(pathname: string, collections: { id: string; name: string }[]) {
+function getBreadcrumbItems(
+  pathname: string,
+  collections: { id: string; name: string }[],
+  projects: { id: string; name: string }[]
+) {
   const cleanPath = pathname.replace(/\/+$/, '');
   const segments = cleanPath.split('/').filter(Boolean);
 
@@ -54,7 +59,8 @@ function getBreadcrumbItems(pathname: string, collections: { id: string; name: s
 
     if (UUID_REGEX.test(seg)) {
       const matchedCollection = collections.find(c => c.id === seg);
-      title = matchedCollection ? matchedCollection.name : 'details';
+      const matchedProject = projects.find(p => p.id === seg);
+      title = matchedCollection?.name ?? matchedProject?.name ?? 'details';
     }
 
     items.push({ title, href: accumulated, isLast });
@@ -63,9 +69,15 @@ function getBreadcrumbItems(pathname: string, collections: { id: string; name: s
   return items;
 }
 
-function NavbarBreadcrumbs({ collections }: { collections: { id: string; name: string }[] }) {
+function NavbarBreadcrumbs({
+  collections,
+  projects,
+}: {
+  collections: { id: string; name: string }[];
+  projects: { id: string; name: string }[];
+}) {
   const pathname = usePathname() || '/dashboard';
-  const items = getBreadcrumbItems(pathname, collections);
+  const items = getBreadcrumbItems(pathname, collections, projects);
 
   return (
     <Breadcrumb>
@@ -75,7 +87,7 @@ function NavbarBreadcrumbs({ collections }: { collections: { id: string; name: s
             {idx > 0 && <BreadcrumbSeparator />}
             <BreadcrumbItem>
               {item.isLast ? (
-                <BreadcrumbPage className="truncate max-w-[160px] sm:max-w-[240px]">
+                <BreadcrumbPage className="truncate max-w-40 sm:max-w-60">
                   {item.title}
                 </BreadcrumbPage>
               ) : (
@@ -134,7 +146,7 @@ function DesktopSidebarNav({
                       : 'text-neutral-600 dark:text-neutral-300 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground'
                   )}
                 >
-                  <Icon className="h-[18px] w-[18px] shrink-0" />
+                  <Icon className="h-4.5 w-4.5 shrink-0" />
                   {!collapsed && <span className="truncate">{item.label}</span>}
                 </Link>
               );
@@ -211,8 +223,28 @@ function MobileBottomNav() {
   );
 }
 
+function NavbarFavoritesButton({ active = false }: { active?: boolean }) {
+  return (
+    <Button variant={active ? 'default' : 'outline'} size="icon-sm" asChild className="shrink-0">
+      <Link
+        href="/favorites"
+        aria-label="Favorites"
+        title="Favorites"
+        aria-current={active ? 'page' : undefined}
+      >
+        <Heart className={cn('h-4 w-4', active && 'fill-current')} aria-hidden="true" />
+      </Link>
+    </Button>
+  );
+}
+
+function ActiveNavbarFavoritesButton() {
+  const pathname = usePathname();
+  return <NavbarFavoritesButton active={isNavActive(pathname, '/favorites')} />;
+}
+
 export function AppShell({ user, children }: { user?: User | null; children: React.ReactNode }) {
-  const { collections } = useVaultActions();
+  const { collections, projects } = useVaultActions();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
 
@@ -279,7 +311,7 @@ export function AppShell({ user, children }: { user?: User | null; children: Rea
           sidebarCollapsed ? 'lg:pl-16' : 'lg:pl-60'
         )}
       >
-        {/* Persistent Navbar with Breadcrumbs and Theme Toggle */}
+        {/* Persistent Navbar with Breadcrumbs, Favorites, and Theme Toggle */}
         <header className="shrink-0 sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 sm:px-6 lg:px-8 backdrop-blur-md">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -292,11 +324,14 @@ export function AppShell({ user, children }: { user?: User | null; children: Rea
             </button>
 
             <React.Suspense fallback={<span className="text-sm text-muted-foreground">home</span>}>
-              <NavbarBreadcrumbs collections={collections} />
+              <NavbarBreadcrumbs collections={collections} projects={projects} />
             </React.Suspense>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <React.Suspense fallback={<NavbarFavoritesButton />}>
+              <ActiveNavbarFavoritesButton />
+            </React.Suspense>
             <ThemeToggle />
           </div>
         </header>

@@ -7,11 +7,11 @@ import {
   ArrowRight,
   ArrowUpRight,
   BarChart3,
-  CircleFadingPlus,
   Bookmark,
   CalendarDays,
   CircleCheck,
-  Heart,
+  CircleFadingPlus,
+  FolderBookmark,
   LibraryBig,
   ListChecks,
   ListTodo,
@@ -28,12 +28,13 @@ import {
 } from '@/hooks/api/use-vault';
 import { getLinkDisplayTitle, getPlatformLabel } from '@/lib/utils/source';
 import { useVaultActions } from '@/components/vault/vault-action-context';
-import type { DashboardData, SavedLink, Task } from '@/types';
+import type { DashboardData, Project, SavedLink, Task } from '@/types';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/page-header';
 import { SOURCE_TYPE_OPTIONS } from '@/constants/sources.constant';
 import { CollectionIcon } from '@/components/collections/collection-icon';
@@ -180,6 +181,18 @@ function CompactTaskRow({
             >
               {task.priority}
             </Badge>
+            {task.projectId && task.projectName && !task.projectIsDefault && (
+              <Link
+                href={`/projects/${task.projectId}`}
+                className="inline-flex max-w-35 items-center gap-1 text-muted-foreground hover:text-foreground"
+              >
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: task.projectColor ?? '#64748B' }}
+                />
+                <span className="truncate">{task.projectName}</span>
+              </Link>
+            )}
             {task.dueDate && (
               <span
                 className={cn(
@@ -196,7 +209,7 @@ function CompactTaskRow({
             {task.linkId && task.linkUrl && (
               <Link
                 href={`/library/${task.linkId}`}
-                className="truncate max-w-[200px] text-foreground underline-offset-4 hover:underline"
+                className="truncate max-w-50 text-foreground underline-offset-4 hover:underline"
               >
                 {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
               </Link>
@@ -205,6 +218,78 @@ function CompactTaskRow({
         </div>
       </div>
     </div>
+  );
+}
+
+function CompactProjectRow({
+  project,
+  variant = 'list',
+}: {
+  project: Project;
+  variant?: 'list' | 'card';
+}) {
+  const { total, done, in_progress: inProgress, overdue } = project.taskCounts;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+  return (
+    <Link
+      href={`/projects/${project.id}`}
+      className={cn(
+        'flex items-center justify-between gap-3 transition-colors',
+        variant === 'card'
+          ? 'rounded-lg border border-border bg-background px-3 py-2.5 hover:border-foreground/25'
+          : '-mx-1.5 rounded-lg px-2 py-2 hover:bg-muted/45'
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <span
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border bg-background"
+          style={{ borderColor: project.color }}
+        >
+          <CollectionIcon
+            name={project.icon || (project.isDefault ? 'Inbox' : 'FolderBookmark')}
+            className="h-3.5 w-3.5"
+            style={{ color: project.color }}
+          />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <p className="truncate text-sm font-medium text-foreground">{project.name}</p>
+            {project.status !== 'active' && (
+              <Badge
+                variant={project.status === 'completed' ? 'success' : 'warning'}
+                className="shrink-0 px-1.5 py-0 text-[10px]"
+              >
+                {project.status === 'completed' ? 'Done' : 'On Hold'}
+              </Badge>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground tabular-nums">
+            <span>
+              {total === 0 ? 'No tasks' : `${done}/${total} ${total === 1 ? 'task' : 'tasks'}`}
+            </span>
+            {overdue > 0 ? (
+              <span className="font-medium text-destructive">· {overdue} overdue</span>
+            ) : inProgress > 0 ? (
+              <span>· {inProgress} active</span>
+            ) : null}
+            {project.dueDate && <span>· {format(new Date(project.dueDate), 'MMM d')}</span>}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <div className="h-1.5 w-12 overflow-hidden rounded-full bg-muted">
+          <div
+            className="h-full rounded-full transition-all duration-300"
+            style={{ width: `${pct}%`, backgroundColor: project.color }}
+          />
+        </div>
+        <span className="w-8 text-right text-[11px] font-medium text-foreground tabular-nums">
+          {pct}%
+        </span>
+      </div>
+    </Link>
   );
 }
 
@@ -217,7 +302,8 @@ export function DashboardClient({
   allLinks: SavedLink[];
   allTasks: Task[];
 }) {
-  const { openQuickCapture, openCreateCollection, openCreateTask } = useVaultActions();
+  const { openQuickCapture, openCreateCollection, openCreateProject, openCreateTask } =
+    useVaultActions();
   const { data: dashboardRes } = useDashboardQuery(initialData);
   const { data: linksRes } = useLinksQuery(initialLinks);
   const { data: tasksRes } = useTasksQuery(initialTasks);
@@ -228,6 +314,7 @@ export function DashboardClient({
   const allTasks = tasksRes?.data ?? initialTasks;
 
   const [globalQuery, setGlobalQuery] = React.useState('');
+  const [libraryTab, setLibraryTab] = React.useState<'collections' | 'sources'>('collections');
 
   const searchResults = React.useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
@@ -249,10 +336,16 @@ export function DashboardClient({
       return hay.includes(q);
     });
 
+    const matchedProjects = data.projects.filter(p => {
+      const hay = [p.name, p.description ?? '', p.status].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+
     const matchedTasks = allTasks.filter(t => {
       const hay = [
         t.title,
         t.description ?? '',
+        t.projectName ?? '',
         t.linkTitle ?? '',
         t.linkSourceName ?? '',
         t.collectionName ?? '',
@@ -262,8 +355,8 @@ export function DashboardClient({
       return hay.includes(q);
     });
 
-    return { matchedLinks, matchedTasks };
-  }, [globalQuery, allLinks, allTasks]);
+    return { matchedLinks, matchedProjects, matchedTasks };
+  }, [globalQuery, allLinks, allTasks, data.projects]);
 
   const handleMarkDone = async (taskId: string) => {
     try {
@@ -275,32 +368,29 @@ export function DashboardClient({
   };
 
   const activeCollectionsCount = data.collections.filter(c => c.itemCount > 0).length;
-  const favPct =
-    data.stats.totalLinks > 0
-      ? Math.round((data.stats.favoriteLinks / data.stats.totalLinks) * 100)
-      : 0;
+  const totalProjects = data.stats.totalProjects ?? data.projects.length;
+  const activeProjects =
+    data.stats.activeProjects ?? data.projects.filter(p => p.status === 'active').length;
+  const onHoldProjects =
+    data.stats.onHoldProjects ?? data.projects.filter(p => p.status === 'on_hold').length;
+  const completedProjects =
+    data.stats.completedProjects ?? data.projects.filter(p => p.status === 'completed').length;
 
   const statItems = [
     {
       label: 'Saved Links',
       value: data.stats.totalLinks,
       detail:
-        data.stats.pinnedLinks > 0
-          ? `${data.stats.pinnedLinks} pinned`
-          : data.stats.unannotatedLinks > 0
-            ? `${data.stats.unannotatedLinks} need notes`
-            : 'All annotated',
+        data.stats.totalLinks === 0
+          ? 'No links saved yet'
+          : data.stats.favoriteLinks > 0
+            ? `${data.stats.favoriteLinks} favorites`
+            : data.stats.unannotatedLinks > 0
+              ? `${data.stats.unannotatedLinks} need notes`
+              : 'All annotated',
       detailTone: 'muted' as const,
       icon: Bookmark,
       href: '/library',
-    },
-    {
-      label: 'Favorites',
-      value: data.stats.favoriteLinks,
-      detail: data.stats.totalLinks > 0 ? `${favPct}% of library` : 'No links saved yet',
-      detailTone: 'muted' as const,
-      icon: Heart,
-      href: '/favorites',
     },
     {
       label: 'Collections',
@@ -309,6 +399,21 @@ export function DashboardClient({
       detailTone: 'muted' as const,
       icon: LibraryBig,
       href: '/collections',
+    },
+    {
+      label: 'Projects',
+      value: totalProjects,
+      detail:
+        activeProjects > 0
+          ? onHoldProjects > 0
+            ? `${activeProjects} active · ${onHoldProjects} on hold`
+            : `${activeProjects} active`
+          : completedProjects > 0
+            ? `${completedProjects} completed`
+            : 'No active projects',
+      detailTone: 'muted' as const,
+      icon: FolderBookmark,
+      href: '/projects',
     },
     {
       label: 'Open Tasks',
@@ -333,15 +438,54 @@ export function DashboardClient({
   const totalTasks = data.stats.pendingTasks + data.stats.completedTasks;
   const totalCategorized =
     data.categoryCounts.video + data.categoryCounts.post + data.categoryCounts.reading;
-  const topCollections = [...data.collections]
-    .sort((a, b) => b.itemCount - a.itemCount || a.name.localeCompare(b.name))
-    .slice(0, 5);
+  const populatedCollections = [...data.collections]
+    .filter(c => c.itemCount > 0)
+    .sort((a, b) => b.itemCount - a.itemCount || a.name.localeCompare(b.name));
+  const topCollections = (
+    populatedCollections.length > 0
+      ? populatedCollections
+      : [...data.collections].sort((a, b) => a.name.localeCompare(b.name))
+  ).slice(0, 4);
+
+  const topProjects = React.useMemo(() => {
+    const statusRank: Record<Project['status'], number> = {
+      active: 0,
+      on_hold: 1,
+      completed: 2,
+    };
+
+    const customOrPopulated = data.projects.filter(
+      p => !p.isDefault || p.taskCounts.total > 0 || data.projects.length === 1
+    );
+
+    return [...customOrPopulated]
+      .sort((a, b) => {
+        const sDiff = statusRank[a.status] - statusRank[b.status];
+        if (sDiff !== 0) return sDiff;
+        if (a.isDefault !== b.isDefault) return a.isDefault ? 1 : -1;
+        if (a.taskCounts.overdue !== b.taskCounts.overdue) {
+          return b.taskCounts.overdue - a.taskCounts.overdue;
+        }
+        const aOpen = a.taskCounts.todo + a.taskCounts.in_progress;
+        const bOpen = b.taskCounts.todo + b.taskCounts.in_progress;
+        if (aOpen !== bOpen) return bOpen - aOpen;
+        if (a.dueDate && b.dueDate) {
+          return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+        }
+        if (a.dueDate) return -1;
+        if (b.dueDate) return 1;
+        return a.name.localeCompare(b.name);
+      })
+      .slice(0, 4);
+  }, [data.projects]);
+
+  const projectOverdueTasks = data.projects.reduce((sum, p) => sum + p.taskCounts.overdue, 0);
 
   return (
     <div className="space-y-6">
       <PageHeader
         heading="Dashboard"
-        subheading="Links, notes, and tasks at a glance."
+        subheading="Links, projects, and tasks at a glance."
         actionsClassName="hidden sm:flex"
         actions={
           <>
@@ -352,6 +496,10 @@ export function DashboardClient({
             <Button type="button" variant="outline" onClick={openCreateCollection}>
               <LibraryBig className="h-4 w-4" />
               New Collection
+            </Button>
+            <Button type="button" variant="outline" onClick={openCreateProject}>
+              <FolderBookmark className="h-4 w-4" />
+              New Project
             </Button>
             <Button type="button" variant="outline" onClick={() => openCreateTask()}>
               <ListTodo className="h-4 w-4" />
@@ -368,7 +516,7 @@ export function DashboardClient({
             type="search"
             value={globalQuery}
             onChange={e => setGlobalQuery(e.target.value)}
-            placeholder="Search links, collections, and tasks..."
+            placeholder="Search links, projects, and tasks..."
             className="h-9 pl-10 pr-9 bg-card"
           />
           {globalQuery && (
@@ -383,7 +531,7 @@ export function DashboardClient({
           )}
         </div>
 
-        <div className="grid grid-cols-3 gap-2 sm:hidden">
+        <div className="grid grid-cols-2 gap-2 sm:hidden">
           <Button
             type="button"
             size="sm"
@@ -391,7 +539,7 @@ export function DashboardClient({
             className="h-9 w-full px-2.5 text-xs"
           >
             <CircleFadingPlus className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Link</span>
+            <span className="truncate">Add Link</span>
           </Button>
           <Button
             type="button"
@@ -402,6 +550,16 @@ export function DashboardClient({
           >
             <LibraryBig className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">Collection</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={openCreateProject}
+            className="h-9 w-full px-2.5 text-xs"
+          >
+            <FolderBookmark className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Project</span>
           </Button>
           <Button
             type="button"
@@ -421,7 +579,8 @@ export function DashboardClient({
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
             <CardTitle>
               Search results ({searchResults.matchedLinks.length} links,{' '}
-              {searchResults.matchedTasks.length} tasks)
+              {searchResults.matchedProjects.length} projects, {searchResults.matchedTasks.length}{' '}
+              tasks)
             </CardTitle>
             <button
               type="button"
@@ -432,37 +591,56 @@ export function DashboardClient({
             </button>
           </CardHeader>
           <CardContent className="space-y-4">
-            {searchResults.matchedLinks.length === 0 && searchResults.matchedTasks.length === 0 ? (
+            {searchResults.matchedLinks.length === 0 &&
+            searchResults.matchedProjects.length === 0 &&
+            searchResults.matchedTasks.length === 0 ? (
               <p className="py-6 text-center text-xs text-muted-foreground">
-                No links or tasks matched &ldquo;{globalQuery}&rdquo;.
+                No links, projects, or tasks matched &ldquo;{globalQuery}&rdquo;.
               </p>
             ) : (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <div className="min-w-0 space-y-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Matching Links
-                  </h3>
-                  {searchResults.matchedLinks.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No matching links.</p>
-                  ) : (
-                    searchResults.matchedLinks
-                      .slice(0, 6)
-                      .map(l => <CompactLinkRow key={l.id} link={l} />)
-                  )}
+              <>
+                {searchResults.matchedProjects.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Matching Projects
+                    </h3>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {searchResults.matchedProjects.slice(0, 6).map(project => (
+                        <CompactProjectRow key={project.id} project={project} variant="card" />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <div className="min-w-0 space-y-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Matching Links
+                    </h3>
+                    {searchResults.matchedLinks.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">No matching links.</p>
+                    ) : (
+                      searchResults.matchedLinks
+                        .slice(0, 6)
+                        .map(l => <CompactLinkRow key={l.id} link={l} />)
+                    )}
+                  </div>
+                  <div className="min-w-0 space-y-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Matching Tasks
+                    </h3>
+                    {searchResults.matchedTasks.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">No matching tasks.</p>
+                    ) : (
+                      searchResults.matchedTasks
+                        .slice(0, 6)
+                        .map(t => (
+                          <CompactTaskRow key={t.id} task={t} onComplete={handleMarkDone} />
+                        ))
+                    )}
+                  </div>
                 </div>
-                <div className="min-w-0 space-y-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Matching Tasks
-                  </h3>
-                  {searchResults.matchedTasks.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No matching tasks.</p>
-                  ) : (
-                    searchResults.matchedTasks
-                      .slice(0, 6)
-                      .map(t => <CompactTaskRow key={t.id} task={t} onComplete={handleMarkDone} />)
-                  )}
-                </div>
-              </div>
+              </>
             )}
           </CardContent>
         </Card>
@@ -578,186 +756,219 @@ export function DashboardClient({
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card className="flex flex-col">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
+        <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-            <CardTitle>Library Breakdown</CardTitle>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <CardTitle>Projects</CardTitle>
+              {projectOverdueTasks > 0 ? (
+                <Badge
+                  variant="destructive"
+                  className="shrink-0 text-[11px] font-normal tabular-nums"
+                >
+                  {projectOverdueTasks} overdue
+                </Badge>
+              ) : (
+                activeProjects > 0 && (
+                  <Badge
+                    variant="secondary"
+                    className="shrink-0 text-[11px] font-normal tabular-nums"
+                  >
+                    {activeProjects} active
+                  </Badge>
+                )
+              )}
+            </div>
             <Link
-              href="/settings"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              href="/projects"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
             >
-              Manage sources
+              All projects
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </CardHeader>
-          <CardContent
-            className={cn(
-              'space-y-4',
-              totalCategorized === 0 && 'flex flex-1 items-center justify-center'
-            )}
-          >
-            {totalCategorized === 0 ? (
+          <CardContent>
+            {topProjects.length === 0 ? (
               <SectionEmptyPlaceholder
-                icon={BarChart3}
-                title="No breakdown yet"
-                description="Save your first link to see format and source metrics here."
+                icon={FolderBookmark}
+                title="No projects yet"
+                description="Create a project to group tasks and monitor progress."
               />
             ) : (
-              <>
-                <div className="space-y-3">
-                  <div className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
-                    {[
-                      { key: 'video' as const, tone: 'bg-foreground' },
-                      { key: 'post' as const, tone: 'bg-foreground/45' },
-                      { key: 'reading' as const, tone: 'bg-foreground/20' },
-                    ].map(segment => {
-                      const count = data.categoryCounts[segment.key];
-                      if (count === 0) return null;
-                      return (
-                        <div
-                          key={segment.key}
-                          className={cn('h-full rounded-full transition-all', segment.tone)}
-                          style={{ width: `${(count / totalCategorized) * 100}%` }}
-                        />
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-3">
-                    {SOURCE_TYPE_OPTIONS.map((opt, idx) => {
-                      const count = data.categoryCounts[opt.id];
-                      const pct =
-                        totalCategorized > 0 ? Math.round((count / totalCategorized) * 100) : 0;
-                      const dotTone =
-                        idx === 0
-                          ? 'bg-foreground'
-                          : idx === 1
-                            ? 'bg-foreground/45'
-                            : 'bg-foreground/20';
-                      return (
-                        <div key={opt.id} className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                            <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotTone)} />
-                            <span className="truncate">{opt.shortLabel}</span>
-                          </div>
-                          <p className="text-sm font-semibold tabular-nums text-foreground">
-                            {count}{' '}
-                            <span className="text-[11px] font-normal text-muted-foreground">
-                              ({pct}%)
-                            </span>
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-2 border-t border-border/60 pt-3.5">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                    <span>Top Sources</span>
-                    <span className="tabular-nums">{totalCategorized} total</span>
-                  </div>
-                  {data.topSources.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No sources assigned yet.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {data.topSources.map(src => {
-                        const share =
-                          totalCategorized > 0
-                            ? Math.round((src.count / totalCategorized) * 100)
-                            : 0;
-                        return (
-                          <Link
-                            key={src.id}
-                            href={`/library?source=${encodeURIComponent(src.id)}`}
-                            className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background px-3 py-2 transition-colors hover:border-foreground/25"
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border/80 bg-card">
-                                <CollectionIcon
-                                  name={src.icon}
-                                  className="h-3.5 w-3.5"
-                                  style={{ color: src.color }}
-                                />
-                              </span>
-                              <span className="truncate text-xs font-medium text-foreground">
-                                {src.name}
-                              </span>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-2">
-                              <span className="text-[11px] text-muted-foreground tabular-nums">
-                                {share}%
-                              </span>
-                              <Badge variant="secondary" className="tabular-nums">
-                                {src.count}
-                              </Badge>
-                            </div>
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </>
+              <div className="divide-y divide-border/60">
+                {topProjects.map(project => (
+                  <CompactProjectRow key={project.id} project={project} />
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>
 
-        <Card className="flex flex-col">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <CardTitle>Active Collections</CardTitle>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
+            <CardTitle>Library Overview</CardTitle>
             <Link
-              href="/collections"
-              className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
+              href={libraryTab === 'collections' ? '/collections' : '/settings'}
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
             >
-              All collections
+              {libraryTab === 'collections' ? 'All collections' : 'Manage sources'}
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </CardHeader>
-          <CardContent
-            className={cn(
-              'space-y-2',
-              topCollections.length === 0 && 'flex flex-1 items-center justify-center'
-            )}
-          >
-            {topCollections.length === 0 ? (
-              <SectionEmptyPlaceholder
-                icon={LibraryBig}
-                title="No collections yet"
-                description="Create a collection to organize your saved links."
-              />
-            ) : (
-              topCollections.map(col => (
-                <Link
-                  key={col.id}
-                  href={`/collections/${col.id}`}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2 transition-colors hover:border-foreground/25"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border bg-card"
-                      style={{ borderColor: col.color }}
-                    >
-                      <CollectionIcon
-                        name={col.icon}
-                        className="h-3.5 w-3.5"
-                        style={{ color: col.color }}
+          <CardContent className="space-y-3">
+            {totalCategorized > 0 && (
+              <div className="space-y-2">
+                <div className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
+                  {[
+                    { key: 'video' as const, tone: 'bg-foreground' },
+                    { key: 'post' as const, tone: 'bg-foreground/45' },
+                    { key: 'reading' as const, tone: 'bg-foreground/20' },
+                  ].map(segment => {
+                    const count = data.categoryCounts[segment.key];
+                    if (count === 0) return null;
+                    return (
+                      <div
+                        key={segment.key}
+                        className={cn('h-full rounded-full transition-all', segment.tone)}
+                        style={{ width: `${(count / totalCategorized) * 100}%` }}
                       />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-foreground">{col.name}</p>
-                      <p className="truncate text-[11px] text-muted-foreground tabular-nums">
-                        {col.sourceCounts.video} video · {col.sourceCounts.post} posts ·{' '}
-                        {col.sourceCounts.reading} reading
-                      </p>
-                    </div>
-                  </div>
-                  <Badge variant="secondary" className="shrink-0 tabular-nums">
-                    {col.itemCount}
-                  </Badge>
-                </Link>
-              ))
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+                  {SOURCE_TYPE_OPTIONS.map((opt, idx) => {
+                    const count = data.categoryCounts[opt.id];
+                    const pct =
+                      totalCategorized > 0 ? Math.round((count / totalCategorized) * 100) : 0;
+                    const dotTone =
+                      idx === 0
+                        ? 'bg-foreground'
+                        : idx === 1
+                          ? 'bg-foreground/45'
+                          : 'bg-foreground/20';
+                    return (
+                      <div key={opt.id} className="inline-flex items-center gap-1.5 tabular-nums">
+                        <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotTone)} />
+                        <span className="text-muted-foreground">{opt.shortLabel}</span>
+                        <span className="font-semibold text-foreground">{count}</span>
+                        <span className="text-[11px] text-muted-foreground">({pct}%)</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
+
+            <Tabs
+              value={libraryTab}
+              onValueChange={v => setLibraryTab(v as 'collections' | 'sources')}
+              className={cn(totalCategorized > 0 && 'border-t border-border/60 pt-3')}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <TabsList className="h-7 p-0.5">
+                  <TabsTrigger value="collections" className="px-2.5 py-0.5 text-[11px]">
+                    Collections
+                  </TabsTrigger>
+                  <TabsTrigger value="sources" className="px-2.5 py-0.5 text-[11px]">
+                    Top Sources
+                  </TabsTrigger>
+                </TabsList>
+                <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                  {libraryTab === 'collections'
+                    ? `${activeCollectionsCount}/${data.collections.length} active`
+                    : `${totalCategorized} total`}
+                </span>
+              </div>
+
+              <TabsContent value="collections" className="mt-2">
+                {topCollections.length === 0 ? (
+                  <SectionEmptyPlaceholder
+                    icon={LibraryBig}
+                    title="No collections yet"
+                    description="Create a collection to organize your saved links."
+                  />
+                ) : (
+                  <div className="divide-y divide-border/60">
+                    {topCollections.map(col => (
+                      <Link
+                        key={col.id}
+                        href={`/collections/${col.id}`}
+                        className="-mx-1.5 flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted/45"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border bg-background"
+                            style={{ borderColor: col.color }}
+                          >
+                            <CollectionIcon
+                              name={col.icon}
+                              className="h-3 w-3"
+                              style={{ color: col.color }}
+                            />
+                          </span>
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {col.name}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2.5 tabular-nums">
+                          <span className="hidden text-[11px] text-muted-foreground sm:inline">
+                            {col.sourceCounts.video}v · {col.sourceCounts.post}p ·{' '}
+                            {col.sourceCounts.reading}r
+                          </span>
+                          <Badge variant="secondary" className="px-2 py-0 text-[11px]">
+                            {col.itemCount}
+                          </Badge>
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="sources" className="mt-2">
+                {data.topSources.length === 0 ? (
+                  <SectionEmptyPlaceholder
+                    icon={BarChart3}
+                    title="No sources yet"
+                    description="Save a link to see your top sources here."
+                  />
+                ) : (
+                  <div className="divide-y divide-border/60">
+                    {data.topSources.slice(0, 4).map(src => {
+                      const share =
+                        totalCategorized > 0 ? Math.round((src.count / totalCategorized) * 100) : 0;
+                      return (
+                        <Link
+                          key={src.id}
+                          href={`/library?source=${encodeURIComponent(src.id)}`}
+                          className="-mx-1.5 flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted/45"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border/80 bg-background">
+                              <CollectionIcon
+                                name={src.icon}
+                                className="h-3 w-3"
+                                style={{ color: src.color }}
+                              />
+                            </span>
+                            <span className="truncate text-sm font-medium text-foreground">
+                              {src.name}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                            <span className="text-[11px] text-muted-foreground">{share}%</span>
+                            <Badge variant="secondary" className="px-2 py-0 text-[11px]">
+                              {src.count}
+                            </Badge>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </TabsContent>
+            </Tabs>
           </CardContent>
         </Card>
       </div>

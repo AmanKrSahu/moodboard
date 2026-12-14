@@ -6,11 +6,12 @@ import { format, isBefore, isAfter, addDays, startOfDay, endOfDay } from 'date-f
 import {
   ArrowRight,
   ArrowUpRight,
-  CircleFadingPlus,
   CalendarDays,
   ChevronDown,
+  CircleFadingPlus,
   Columns3,
   Ellipsis,
+  FolderBookmark,
   LayoutList,
   ListChecks,
   ListFilter,
@@ -19,13 +20,18 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { toast } from '@/components/ui/toast';
 import { getLinkDisplayTitle } from '@/lib/utils/source';
 import { SourceTypeIcon } from '@/components/links/link-thumbnail';
+import { DEFAULT_PROJECT_NAME, PROJECT_STATUSES } from '@/constants/projects.constant';
 import { TASK_COLUMNS } from '@/constants/tasks.constant';
-import { useCollectionsQuery, useTaskMutations, useTasksQuery } from '@/hooks/api/use-vault';
+import { useCollectionsQuery, useProjectsQuery, useTasksQuery } from '@/hooks/api/use-vault';
+import {
+  DeleteTaskDialog,
+  taskStatusLabel,
+  useOptimisticTaskList,
+} from '@/components/tasks/task-board-helpers';
 import { useVaultActions } from '@/components/vault/vault-action-context';
-import type { Collection, Task, TaskPriority, TaskStatus } from '@/types';
+import type { Collection, Project, ProjectStatus, Task, TaskPriority, TaskStatus } from '@/types';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -49,14 +55,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 
 type DueFilter = 'overdue' | 'due_soon' | 'no_due_date';
 
@@ -66,50 +64,55 @@ function priorityBadgeVariant(priority: TaskPriority): 'destructive' | 'warning'
   return 'secondary';
 }
 
-function statusLabel(status: TaskStatus): string {
-  if (status === 'in_progress') return 'In Progress';
-  if (status === 'done') return 'Done';
-  return 'Todo';
+function projectStatusLabel(status: ProjectStatus): string {
+  return PROJECT_STATUSES.find(s => s.id === status)?.label ?? 'Active';
+}
+
+function projectStatusBadgeVariant(status: ProjectStatus): 'secondary' | 'warning' | 'success' {
+  if (status === 'completed') return 'success';
+  if (status === 'on_hold') return 'warning';
+  return 'secondary';
 }
 
 export function TasksBoard({
   initialTasks,
   collections: initialCollections,
+  initialProjects = [],
 }: {
   initialTasks: Task[];
   collections: Collection[];
+  initialProjects?: Project[];
 }) {
   const { openCreateTask, openEditTask, sources } = useVaultActions();
   const { data: tasksResponse } = useTasksQuery(initialTasks);
   const { data: collectionsResponse } = useCollectionsQuery(initialCollections);
-  const { updateTask, updateTaskStatus, deleteTask } = useTaskMutations();
+  const { data: projectsResponse } = useProjectsQuery(initialProjects);
   const collections = React.useMemo(
     () => collectionsResponse?.data ?? initialCollections,
     [collectionsResponse?.data, initialCollections]
+  );
+  const projects = React.useMemo(
+    () => projectsResponse?.data ?? initialProjects,
+    [projectsResponse?.data, initialProjects]
   );
   const serverTasks = React.useMemo(
     () => tasksResponse?.data ?? initialTasks,
     [tasksResponse?.data, initialTasks]
   );
 
-  const [overrides, setOverrides] = React.useState<{
-    base: Task[];
-    patches: Record<string, Partial<Task>>;
-    deletedIds: string[];
-  }>({ base: serverTasks, patches: {}, deletedIds: [] });
-
-  const tasks = React.useMemo(() => {
-    const activePatches = overrides.base === serverTasks ? overrides.patches : {};
-    const activeDeleted = overrides.base === serverTasks ? overrides.deletedIds : [];
-    const deletedSet = new Set(activeDeleted);
-
-    return serverTasks
-      .filter(t => !deletedSet.has(t.id))
-      .map(t => (activePatches[t.id] ? { ...t, ...activePatches[t.id] } : t));
-  }, [serverTasks, overrides]);
+  const {
+    tasks,
+    deletingTask,
+    setDeletingTask,
+    deleting,
+    handleStatusChange,
+    handlePriorityChange,
+    handleDeleteTask,
+  } = useOptimisticTaskList(serverTasks);
 
   const [viewMode, setViewMode] = React.useState<'kanban' | 'list'>('kanban');
   const [search, setSearch] = React.useState('');
+  const [selectedProjectId, setSelectedProjectId] = React.useState<string>('all');
   const [statusFilters, setStatusFilters] = React.useState<TaskStatus[]>([]);
   const [priorityFilters, setPriorityFilters] = React.useState<TaskPriority[]>([]);
   const [dueFilters, setDueFilters] = React.useState<DueFilter[]>([]);
@@ -118,8 +121,36 @@ export function TasksBoard({
 
   const [draggingTaskId, setDraggingTaskId] = React.useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = React.useState<TaskStatus | null>(null);
-  const [deletingTask, setDeletingTask] = React.useState<Task | null>(null);
-  const [deleting, setDeleting] = React.useState(false);
+
+  const activeProjectId = React.useMemo(() => {
+    if (selectedProjectId === 'all') return 'all';
+    return projects.some(p => p.id === selectedProjectId) ? selectedProjectId : 'all';
+  }, [selectedProjectId, projects]);
+
+  const selectedProject = React.useMemo(
+    () =>
+      activeProjectId === 'all' ? null : (projects.find(p => p.id === activeProjectId) ?? null),
+    [activeProjectId, projects]
+  );
+
+  const selectedProjectStats = React.useMemo(() => {
+    if (!selectedProject) return null;
+    const projectTasks = tasks.filter(t =>
+      selectedProject.isDefault
+        ? !t.projectId || t.projectId === selectedProject.id
+        : t.projectId === selectedProject.id
+    );
+    const todayStart = startOfDay(new Date());
+    let done = 0;
+    let overdue = 0;
+    for (const task of projectTasks) {
+      if (task.status === 'done') done++;
+      else if (task.dueDate && isBefore(new Date(task.dueDate), todayStart)) overdue++;
+    }
+    const total = projectTasks.length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, overdue, pct };
+  }, [selectedProject, tasks]);
 
   const activeCollectionFilters = React.useMemo(
     () => collectionFilters.filter(id => id === 'standalone' || collections.some(c => c.id === id)),
@@ -188,6 +219,13 @@ export function TasksBoard({
     const nextWeekEnd = endOfDay(addDays(new Date(), 7));
 
     return tasks.filter(task => {
+      if (selectedProject) {
+        const matchesSelectedProject = selectedProject.isDefault
+          ? !task.projectId || task.projectId === selectedProject.id
+          : task.projectId === selectedProject.id;
+        if (!matchesSelectedProject) return false;
+      }
+
       if (statusFilters.length > 0 && !statusFilters.includes(task.status)) return false;
       if (priorityFilters.length > 0 && !priorityFilters.includes(task.priority)) return false;
 
@@ -222,6 +260,7 @@ export function TasksBoard({
         const haystack = [
           task.title,
           task.description ?? '',
+          task.projectName ?? DEFAULT_PROJECT_NAME,
           task.linkTitle ?? '',
           task.linkSourceName ?? '',
           task.collectionName ?? '',
@@ -235,6 +274,7 @@ export function TasksBoard({
     });
   }, [
     tasks,
+    selectedProject,
     search,
     statusFilters,
     priorityFilters,
@@ -243,90 +283,31 @@ export function TasksBoard({
     activeSourceFilters,
   ]);
 
-  const handleStatusChange = async (task: Task, nextStatus: TaskStatus) => {
-    if (task.status === nextStatus) return;
-
-    const nowIso = new Date().toISOString();
-    setOverrides(prev => ({
-      base: serverTasks,
-      deletedIds: prev.base === serverTasks ? prev.deletedIds : [],
-      patches: {
-        ...(prev.base === serverTasks ? prev.patches : {}),
-        [task.id]: {
-          ...(prev.base === serverTasks ? prev.patches[task.id] : {}),
-          status: nextStatus,
-          completedAt: nextStatus === 'done' ? (task.completedAt ?? nowIso) : null,
-        },
-      },
-    }));
-
-    try {
-      await updateTaskStatus(task.id, nextStatus);
-      toast.success(`Moved to ${statusLabel(nextStatus)}`);
-    } catch (error) {
-      setOverrides({ base: serverTasks, patches: {}, deletedIds: [] });
-      toast.error(error instanceof Error ? error.message : 'Failed to move task.');
-    }
-  };
-
-  const handlePriorityChange = async (task: Task, nextPriority: TaskPriority) => {
-    if (task.priority === nextPriority) return;
-    setOverrides(prev => ({
-      base: serverTasks,
-      deletedIds: prev.base === serverTasks ? prev.deletedIds : [],
-      patches: {
-        ...(prev.base === serverTasks ? prev.patches : {}),
-        [task.id]: {
-          ...(prev.base === serverTasks ? prev.patches[task.id] : {}),
-          priority: nextPriority,
-        },
-      },
-    }));
-
-    try {
-      await updateTask({ id: task.id, priority: nextPriority });
-      toast.success(`Priority set to ${nextPriority}`);
-    } catch (error) {
-      setOverrides({ base: serverTasks, patches: {}, deletedIds: [] });
-      toast.error(error instanceof Error ? error.message : 'Failed to update priority.');
-    }
-  };
-
-  const handleDeleteTask = async () => {
-    if (!deletingTask) return;
-    setDeleting(true);
-    try {
-      await deleteTask(deletingTask.id);
-      setOverrides(prev => ({
-        base: serverTasks,
-        patches: prev.base === serverTasks ? prev.patches : {},
-        deletedIds: [...(prev.base === serverTasks ? prev.deletedIds : []), deletingTask.id],
-      }));
-      toast.success('Task deleted');
-      setDeletingTask(null);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to delete task.');
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const activeFilterCount =
+  const popoverFilterCount =
     statusFilters.length +
     priorityFilters.length +
     dueFilters.length +
     activeCollectionFilters.length +
     activeSourceFilters.length;
 
-  const hasFilters = search.trim() !== '' || activeFilterCount > 0;
+  const hasFilters = search.trim() !== '' || activeProjectId !== 'all' || popoverFilterCount > 0;
 
   const clearFilters = () => {
     setSearch('');
+    setSelectedProjectId('all');
     setStatusFilters([]);
     setPriorityFilters([]);
     setDueFilters([]);
     setCollectionFilters([]);
     setSourceFilters([]);
+  };
+
+  const resolveTaskProjectId = (projectId: string | null | undefined) => {
+    if (projectId && projects.some(p => p.id === projectId)) return projectId;
+    return (
+      projects.find(p => p.isDefault || p.name.toLowerCase() === DEFAULT_PROJECT_NAME.toLowerCase())
+        ?.id ?? 'all'
+    );
   };
 
   const renderTaskMenu = (task: Task) => (
@@ -336,7 +317,7 @@ export function TasksBoard({
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="h-7 w-7 shrink-0"
+          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
           aria-label={`Actions for ${task.title}`}
         >
           <Ellipsis className="h-4 w-4" />
@@ -366,6 +347,14 @@ export function TasksBoard({
           <SquarePen className="h-4 w-4" />
           Edit task
         </DropdownMenuItem>
+        {task.projectId && (
+          <DropdownMenuItem asChild>
+            <Link href={`/projects/${task.projectId}`}>
+              <FolderBookmark className="h-4 w-4" />
+              Open project
+            </Link>
+          </DropdownMenuItem>
+        )}
         {task.linkId && (
           <DropdownMenuItem asChild>
             <Link href={`/library/${task.linkId}`}>
@@ -394,18 +383,20 @@ export function TasksBoard({
     </DropdownMenu>
   );
 
+  const defaultCreateProjectId = selectedProject ? selectedProject.id : null;
+
   return (
     <div className="space-y-4">
       {/* Unified Single-Row Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-md">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative flex-1 lg:max-w-sm">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search tasks, links, or collections..."
-            className="h-9 pl-10 pr-9"
+            className="h-9 bg-card pl-10 pr-9"
           />
           {search && (
             <button
@@ -420,53 +411,58 @@ export function TasksBoard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex h-9 items-center rounded-full border border-border bg-background p-0.5"
-            role="group"
-            aria-label="Task view mode"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode('kanban')}
-              aria-label="Kanban view"
-              title="Kanban view"
-              className={cn(
-                'inline-flex h-7.5 w-7.5 items-center justify-center rounded-full transition-colors cursor-pointer',
-                viewMode === 'kanban'
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              <Columns3 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              aria-label="List view"
-              title="List view"
-              className={cn(
-                'inline-flex h-7.5 w-7.5 items-center justify-center rounded-full transition-colors cursor-pointer',
-                viewMode === 'list'
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              <LayoutList className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          {projects.length > 0 && (
+            <Select value={activeProjectId} onValueChange={setSelectedProjectId}>
+              <SelectTrigger
+                className="h-9 w-full bg-card text-xs sm:w-46"
+                aria-label="Filter by project"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  {selectedProject ? (
+                    <CollectionIcon
+                      name={
+                        selectedProject.icon ||
+                        (selectedProject.isDefault ? 'Inbox' : 'FolderBookmark')
+                      }
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: selectedProject.color }}
+                    />
+                  ) : (
+                    <FolderBookmark className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  )}
+                  <SelectValue placeholder="All projects" />
+                </div>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All projects</SelectItem>
+                {projects.map(project => (
+                  <SelectItem key={project.id} value={project.id}>
+                    <span className="inline-flex items-center gap-2">
+                      <CollectionIcon
+                        name={project.icon || (project.isDefault ? 'Inbox' : 'FolderBookmark')}
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: project.color }}
+                      />
+                      <span className="truncate">{project.name}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
 
           <Popover>
             <PopoverTrigger asChild>
               <Button
                 type="button"
-                variant={activeFilterCount > 0 ? 'secondary' : 'outline'}
-                className="group h-9"
+                variant={popoverFilterCount > 0 ? 'secondary' : 'outline'}
+                className="group h-9 bg-card"
               >
                 <ListFilter className="h-3.5 w-3.5" />
                 <span>Filters</span>
-                {activeFilterCount > 0 && (
+                {popoverFilterCount > 0 && (
                   <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground tabular-nums">
-                    {activeFilterCount}
+                    {popoverFilterCount}
                   </span>
                 )}
                 <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180" />
@@ -478,7 +474,7 @@ export function TasksBoard({
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold">Filter Tasks</span>
-                {activeFilterCount > 0 && (
+                {hasFilters && (
                   <button
                     type="button"
                     onClick={clearFilters}
@@ -545,12 +541,134 @@ export function TasksBoard({
             </PopoverContent>
           </Popover>
 
-          <Button type="button" className="h-9" onClick={() => openCreateTask()}>
+          <div
+            className="inline-flex h-9 items-center rounded-full border border-border bg-card p-0.5"
+            role="group"
+            aria-label="Task layout"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('kanban')}
+              aria-label="Kanban view"
+              aria-pressed={viewMode === 'kanban'}
+              title="Kanban view"
+              className={cn(
+                'inline-flex h-7.5 w-7.5 items-center justify-center rounded-full transition-colors cursor-pointer',
+                viewMode === 'kanban'
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Columns3 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              aria-label="List view"
+              aria-pressed={viewMode === 'list'}
+              title="List view"
+              className={cn(
+                'inline-flex h-7.5 w-7.5 items-center justify-center rounded-full transition-colors cursor-pointer',
+                viewMode === 'list'
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <LayoutList className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <Button
+            type="button"
+            className="h-9"
+            onClick={() => openCreateTask({ defaultProjectId: defaultCreateProjectId })}
+          >
             <CircleFadingPlus className="h-4 w-4" />
             New Task
           </Button>
         </div>
       </div>
+
+      {/* Selected Project Context Strip */}
+      {selectedProject && selectedProjectStats && (
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border bg-background"
+              style={{ borderColor: selectedProject.color }}
+            >
+              <CollectionIcon
+                name={
+                  selectedProject.icon || (selectedProject.isDefault ? 'Inbox' : 'FolderBookmark')
+                }
+                className="h-4 w-4"
+                style={{ color: selectedProject.color }}
+              />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="truncate text-sm font-semibold text-foreground">
+                  {selectedProject.name}
+                </p>
+                <Badge
+                  variant={projectStatusBadgeVariant(selectedProject.status)}
+                  className="text-[10px]"
+                >
+                  {projectStatusLabel(selectedProject.status)}
+                </Badge>
+                {selectedProjectStats.overdue > 0 && (
+                  <Badge variant="destructive" className="text-[10px] tabular-nums">
+                    {selectedProjectStats.overdue} overdue
+                  </Badge>
+                )}
+              </div>
+              {selectedProject.description && (
+                <p className="truncate text-xs text-muted-foreground">
+                  {selectedProject.description}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 sm:shrink-0">
+            <div className="flex items-center gap-2.5 text-xs tabular-nums">
+              <div className="h-1.5 w-20 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${selectedProjectStats.pct}%`,
+                    backgroundColor: selectedProject.color,
+                  }}
+                />
+              </div>
+              <span className="text-muted-foreground">
+                {selectedProjectStats.done}/{selectedProjectStats.total} done (
+                {selectedProjectStats.pct}%)
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Link
+                href={`/projects/${selectedProject.id}`}
+                className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
+              >
+                Open project
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setSelectedProjectId('all')}
+                aria-label="Clear project filter"
+                className="h-7 w-7 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {hasFilters && (
         <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -597,8 +715,8 @@ export function TasksBoard({
                   }
                 }}
                 className={cn(
-                  'flex flex-col rounded-xl border border-border bg-background p-3 transition-colors min-h-[220px]',
-                  isDropTarget && 'border-primary bg-muted/30'
+                  'flex min-h-60 flex-col rounded-2xl border border-border/80 bg-muted/35 p-3 transition-colors dark:bg-muted/20',
+                  isDropTarget && 'border-primary/60 bg-muted/65'
                 )}
               >
                 <div className="flex items-center justify-between px-1 pb-3">
@@ -607,7 +725,7 @@ export function TasksBoard({
                     <h2 className="text-sm font-semibold tracking-tight text-foreground">
                       {col.title}
                     </h2>
-                    <span className="rounded-full bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground border border-border tabular-nums">
+                    <span className="rounded-full bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground border border-border tabular-nums">
                       {colTasks.length}
                     </span>
                   </div>
@@ -615,8 +733,13 @@ export function TasksBoard({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="h-7 w-7"
-                    onClick={() => openCreateTask({ defaultStatus: col.id })}
+                    className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                    onClick={() =>
+                      openCreateTask({
+                        defaultStatus: col.id,
+                        defaultProjectId: defaultCreateProjectId,
+                      })
+                    }
                     aria-label={`Add task to ${col.title}`}
                     title={`Add task to ${col.title}`}
                   >
@@ -624,9 +747,9 @@ export function TasksBoard({
                   </Button>
                 </div>
 
-                <div className="space-y-2.5 flex-1">
+                <div className="flex-1 space-y-2.5">
                   {colTasks.length === 0 ? (
-                    <div className="flex h-28 items-center justify-center rounded-lg border border-dashed border-border px-4 text-center text-xs text-muted-foreground">
+                    <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-border bg-background/60 px-4 text-center text-xs text-muted-foreground">
                       No tasks in {col.title}
                     </div>
                   ) : (
@@ -649,16 +772,16 @@ export function TasksBoard({
                             setDragOverCol(null);
                           }}
                           className={cn(
-                            'rounded-xl border border-border bg-background p-3.5 shadow-2xs transition-opacity cursor-grab active:cursor-grabbing',
+                            'rounded-xl border border-border bg-card p-3.5 shadow-2xs transition-all hover:border-foreground/20 cursor-grab active:cursor-grabbing',
                             draggingTaskId === task.id && 'opacity-50'
                           )}
                         >
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-start justify-between gap-2">
                             <button
                               type="button"
                               onClick={() => openEditTask(task)}
                               className={cn(
-                                'text-left text-sm font-medium leading-snug hover:opacity-75 cursor-pointer',
+                                'text-left text-sm font-medium leading-snug text-foreground hover:opacity-75 cursor-pointer',
                                 task.status === 'done' && 'line-through text-muted-foreground'
                               )}
                             >
@@ -668,26 +791,47 @@ export function TasksBoard({
                           </div>
 
                           {task.description && (
-                            <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">
+                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                               {task.description}
                             </p>
                           )}
 
-                          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                            <Badge
-                              variant={priorityBadgeVariant(task.priority)}
-                              className="capitalize text-[11px]"
-                            >
-                              {task.priority}
-                            </Badge>
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <Badge
+                                variant={priorityBadgeVariant(task.priority)}
+                                className="px-2 py-0 text-[10px] capitalize"
+                              >
+                                {task.priority}
+                              </Badge>
+
+                              {(task.projectName || projects.length > 0) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedProjectId(resolveTaskProjectId(task.projectId))
+                                  }
+                                  title={`Filter by ${task.projectName ?? DEFAULT_PROJECT_NAME}`}
+                                  className="inline-flex max-w-36 items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                                >
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-full"
+                                    style={{
+                                      backgroundColor: task.projectColor ?? '#64748B',
+                                    }}
+                                  />
+                                  <span className="truncate">
+                                    {task.projectName ?? DEFAULT_PROJECT_NAME}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
 
                             {task.dueDate && (
                               <span
                                 className={cn(
-                                  'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] tabular-nums',
-                                  overdue
-                                    ? 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'
-                                    : 'bg-muted text-muted-foreground'
+                                  'inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums',
+                                  overdue ? 'font-medium text-destructive' : 'text-muted-foreground'
                                 )}
                               >
                                 <CalendarDays className="h-3 w-3" />
@@ -697,7 +841,7 @@ export function TasksBoard({
                           </div>
 
                           {task.linkId && task.linkUrl && (
-                            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2">
+                            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2">
                               <Link
                                 href={`/library/${task.linkId}`}
                                 className="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground underline-offset-4 hover:underline truncate"
@@ -719,7 +863,7 @@ export function TasksBoard({
                           )}
 
                           {/* Accessible Mobile & Keyboard Status Switcher */}
-                          <div className="mt-2.5 flex items-center gap-1 border-t border-border pt-2 lg:hidden">
+                          <div className="mt-2.5 flex items-center gap-1 border-t border-border/60 pt-2 lg:hidden">
                             {TASK_COLUMNS.map(targetCol => (
                               <button
                                 key={targetCol.id}
@@ -749,7 +893,7 @@ export function TasksBoard({
         /* List View */
         <div className="space-y-3">
           {filteredTasks.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-background px-6 py-14 text-center">
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card px-6 py-14 text-center">
               <ListChecks className="h-8 w-8 text-muted-foreground" />
               <h3 className="mt-3 text-sm font-semibold">No tasks found</h3>
               <p className="mt-1 max-w-sm text-xs text-muted-foreground">
@@ -757,7 +901,12 @@ export function TasksBoard({
                   ? 'Create tasks directly or turn any saved link into action items.'
                   : 'Adjust your search or filters to see matching tasks.'}
               </p>
-              <Button type="button" size="sm" className="mt-4" onClick={() => openCreateTask()}>
+              <Button
+                type="button"
+                size="sm"
+                className="mt-4"
+                onClick={() => openCreateTask({ defaultProjectId: defaultCreateProjectId })}
+              >
                 <CircleFadingPlus className="h-4 w-4" />
                 Create task
               </Button>
@@ -765,11 +914,12 @@ export function TasksBoard({
           ) : (
             <>
               {/* Desktop Table */}
-              <div className="hidden md:block overflow-hidden rounded-xl border border-border bg-background">
+              <div className="hidden overflow-hidden rounded-xl border border-border bg-card md:block">
                 <table className="w-full text-left text-sm">
-                  <thead className="border-b border-border bg-background text-xs font-medium text-muted-foreground">
+                  <thead className="border-b border-border bg-muted/35 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                     <tr>
                       <th className="px-4 py-3">Task</th>
+                      <th className="px-4 py-3">Project</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3">Priority</th>
                       <th className="px-4 py-3">Source Link</th>
@@ -778,157 +928,201 @@ export function TasksBoard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {filteredTasks.map(task => (
-                      <tr key={task.id} className="hover:bg-muted/60">
-                        <td className="px-4 py-3 max-w-xs">
-                          <button
-                            type="button"
-                            onClick={() => openEditTask(task)}
-                            className={cn(
-                              'font-medium text-left hover:opacity-75 cursor-pointer',
-                              task.status === 'done' && 'line-through text-muted-foreground'
-                            )}
-                          >
-                            {task.title}
-                          </button>
-                          {task.description && (
-                            <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-                              {task.description}
-                            </p>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <Select
-                            value={task.status}
-                            onValueChange={v => handleStatusChange(task, v as TaskStatus)}
-                          >
-                            <SelectTrigger className="h-8 w-[132px] text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="todo">Todo</SelectItem>
-                              <SelectItem value="in_progress">In Progress</SelectItem>
-                              <SelectItem value="done">Done</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </td>
-                        <td className="px-4 py-3">
-                          <Badge
-                            variant={priorityBadgeVariant(task.priority)}
-                            className="capitalize"
-                          >
-                            {task.priority}
-                          </Badge>
-                        </td>
-                        <td className="px-4 py-3 max-w-[220px]">
-                          {task.linkId && task.linkUrl ? (
-                            <Link
-                              href={`/library/${task.linkId}`}
-                              className="inline-flex items-center gap-1.5 text-xs text-foreground underline-offset-4 hover:underline truncate max-w-full"
+                    {filteredTasks.map(task => {
+                      const overdue =
+                        task.dueDate &&
+                        task.status !== 'done' &&
+                        isBefore(new Date(task.dueDate), startOfDay(new Date()));
+
+                      return (
+                        <tr key={task.id} className="transition-colors hover:bg-muted/30">
+                          <td className="max-w-xs px-4 py-3">
+                            <button
+                              type="button"
+                              onClick={() => openEditTask(task)}
+                              className={cn(
+                                'text-left font-medium text-foreground hover:opacity-75 cursor-pointer',
+                                task.status === 'done' && 'line-through text-muted-foreground'
+                              )}
                             >
-                              <SourceTypeIcon
-                                sourceType={task.linkSourceType}
-                                className="h-3.5 w-3.5 shrink-0"
+                              {task.title}
+                            </button>
+                            {task.description && (
+                              <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
+                                {task.description}
+                              </p>
+                            )}
+                          </td>
+                          <td className="max-w-44 px-4 py-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedProjectId(resolveTaskProjectId(task.projectId))
+                              }
+                              className="inline-flex max-w-full items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                            >
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: task.projectColor ?? '#64748B' }}
                               />
                               <span className="truncate">
-                                {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
+                                {task.projectName ?? DEFAULT_PROJECT_NAME}
                               </span>
-                            </Link>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">Standalone</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
-                          {task.dueDate ? format(new Date(task.dueDate), 'MMM d, yyyy') : '—'}
-                        </td>
-                        <td className="px-4 py-3 text-right">{renderTaskMenu(task)}</td>
-                      </tr>
-                    ))}
+                            </button>
+                          </td>
+                          <td className="px-4 py-3">
+                            <Select
+                              value={task.status}
+                              onValueChange={v => handleStatusChange(task, v as TaskStatus)}
+                            >
+                              <SelectTrigger className="h-8 w-33 text-xs">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="todo">Todo</SelectItem>
+                                <SelectItem value="in_progress">In Progress</SelectItem>
+                                <SelectItem value="done">Done</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </td>
+                          <td className="px-4 py-3">
+                            <Badge
+                              variant={priorityBadgeVariant(task.priority)}
+                              className="capitalize"
+                            >
+                              {task.priority}
+                            </Badge>
+                          </td>
+                          <td className="max-w-55 px-4 py-3">
+                            {task.linkId && task.linkUrl ? (
+                              <Link
+                                href={`/library/${task.linkId}`}
+                                className="inline-flex max-w-full items-center gap-1.5 text-xs text-foreground underline-offset-4 hover:underline truncate"
+                              >
+                                <SourceTypeIcon
+                                  sourceType={task.linkSourceType}
+                                  className="h-3.5 w-3.5 shrink-0"
+                                />
+                                <span className="truncate">
+                                  {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
+                                </span>
+                              </Link>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
+                          </td>
+                          <td
+                            className={cn(
+                              'whitespace-nowrap px-4 py-3 text-xs tabular-nums',
+                              overdue ? 'font-medium text-destructive' : 'text-muted-foreground'
+                            )}
+                          >
+                            {task.dueDate ? format(new Date(task.dueDate), 'MMM d, yyyy') : '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right">{renderTaskMenu(task)}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
               {/* Mobile Compact List Cards */}
               <div className="space-y-2.5 md:hidden">
-                {filteredTasks.map(task => (
-                  <div
-                    key={task.id}
-                    className="rounded-xl border border-border bg-card p-3.5 space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditTask(task)}
-                        className={cn(
-                          'text-left text-sm font-medium',
-                          task.status === 'done' && 'line-through text-muted-foreground'
-                        )}
-                      >
-                        {task.title}
-                      </button>
-                      {renderTaskMenu(task)}
-                    </div>
+                {filteredTasks.map(task => {
+                  const overdue =
+                    task.dueDate &&
+                    task.status !== 'done' &&
+                    isBefore(new Date(task.dueDate), startOfDay(new Date()));
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="outline" className="text-[11px]">
-                        {statusLabel(task.status)}
-                      </Badge>
-                      <Badge
-                        variant={priorityBadgeVariant(task.priority)}
-                        className="capitalize text-[11px]"
-                      >
-                        {task.priority}
-                      </Badge>
-                      {task.dueDate && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
-                          <CalendarDays className="h-3 w-3" />
-                          {format(new Date(task.dueDate), 'MMM d')}
-                        </span>
+                  return (
+                    <div
+                      key={task.id}
+                      className="space-y-2.5 rounded-xl border border-border bg-card p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditTask(task)}
+                          className={cn(
+                            'text-left text-sm font-medium text-foreground',
+                            task.status === 'done' && 'line-through text-muted-foreground'
+                          )}
+                        >
+                          {task.title}
+                        </button>
+                        {renderTaskMenu(task)}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline" className="text-[11px]">
+                          {taskStatusLabel(task.status)}
+                        </Badge>
+                        <Badge
+                          variant={priorityBadgeVariant(task.priority)}
+                          className="capitalize text-[11px]"
+                        >
+                          {task.priority}
+                        </Badge>
+                        {(task.projectName || projects.length > 0) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedProjectId(resolveTaskProjectId(task.projectId))
+                            }
+                            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                          >
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: task.projectColor ?? '#64748B' }}
+                            />
+                            <span className="truncate">
+                              {task.projectName ?? DEFAULT_PROJECT_NAME}
+                            </span>
+                          </button>
+                        )}
+                        {task.dueDate && (
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 text-[11px] tabular-nums',
+                              overdue ? 'font-medium text-destructive' : 'text-muted-foreground'
+                            )}
+                          >
+                            <CalendarDays className="h-3 w-3" />
+                            {format(new Date(task.dueDate), 'MMM d')}
+                          </span>
+                        )}
+                      </div>
+
+                      {task.linkId && task.linkUrl && (
+                        <Link
+                          href={`/library/${task.linkId}`}
+                          className="inline-flex items-center gap-1.5 text-xs text-foreground underline-offset-4 hover:underline"
+                        >
+                          <SourceTypeIcon
+                            sourceType={task.linkSourceType}
+                            className="h-3.5 w-3.5"
+                          />
+                          <span className="truncate">
+                            {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
+                          </span>
+                        </Link>
                       )}
                     </div>
-
-                    {task.linkId && task.linkUrl && (
-                      <Link
-                        href={`/library/${task.linkId}`}
-                        className="inline-flex items-center gap-1.5 text-xs text-foreground underline-offset-4 hover:underline"
-                      >
-                        <SourceTypeIcon sourceType={task.linkSourceType} className="h-3.5 w-3.5" />
-                        <span className="truncate">
-                          {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
-                        </span>
-                      </Link>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
         </div>
       )}
 
-      <Dialog open={Boolean(deletingTask)} onOpenChange={open => !open && setDeletingTask(null)}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Delete task?</DialogTitle>
-            <DialogDescription>
-              Delete &ldquo;{deletingTask?.title}&rdquo; permanently?
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDeletingTask(null)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={handleDeleteTask}
-              disabled={deleting}
-            >
-              {deleting ? 'Deleting...' : 'Delete'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DeleteTaskDialog
+        task={deletingTask}
+        deleting={deleting}
+        onCancel={() => setDeletingTask(null)}
+        onConfirm={handleDeleteTask}
+      />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
 export type TaskPriority = 'low' | 'medium' | 'high';
+export type ProjectStatus = 'active' | 'on_hold' | 'completed';
 export type SourceType = 'video' | 'post' | 'reading';
 export type SourcePlatform =
   'instagram' | 'youtube' | 'tiktok' | 'x' | 'linkedin' | 'threads' | 'medium' | 'substack' | 'web';
@@ -57,6 +58,29 @@ export interface TaskSummary {
   dueDate: string | null;
 }
 
+export interface ProjectTaskCounts {
+  total: number;
+  todo: number;
+  in_progress: number;
+  done: number;
+  overdue: number;
+}
+
+export interface Project {
+  id: string;
+  userId: string;
+  name: string;
+  description: string | null;
+  icon: string | null;
+  color: string;
+  status: ProjectStatus;
+  isDefault: boolean;
+  dueDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+  taskCounts: ProjectTaskCounts;
+}
+
 export interface SavedLink {
   id: string;
   userId: string;
@@ -86,6 +110,11 @@ export interface SavedLink {
 export interface Task {
   id: string;
   userId: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  projectColor?: string | null;
+  projectIcon?: string | null;
+  projectIsDefault?: boolean;
   linkId: string | null;
   linkTitle: string | null;
   linkUrl: string | null;
@@ -112,6 +141,10 @@ export interface DashboardStats {
   pinnedLinks: number;
   unannotatedLinks: number;
   totalCollections: number;
+  totalProjects: number;
+  activeProjects: number;
+  onHoldProjects: number;
+  completedProjects: number;
   pendingTasks: number;
   overdueTasks: number;
   dueSoonTasks: number;
@@ -133,4 +166,5 @@ export interface DashboardData {
   recentlySavedLinks: SavedLink[];
   actionTasks: Task[];
   collections: Collection[];
+  projects: Project[];
 }

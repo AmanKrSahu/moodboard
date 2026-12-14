@@ -15,6 +15,8 @@ const CURRENT_SCHEMA_SIGNATURE = [
   Object.keys(Prisma.ModelName).join(','),
   Object.keys(Prisma.SavedLinkScalarFieldEnum).join(','),
   Object.keys(Prisma.SourceScalarFieldEnum).join(','),
+  Object.keys(Prisma.ProjectScalarFieldEnum).join(','),
+  Object.keys(Prisma.TaskScalarFieldEnum).join(','),
 ].join('|');
 
 const globalForPrisma = globalThis as unknown as {

@@ -1,6 +1,7 @@
 import {
   Bookmark,
   Cog,
+  FolderBookmark,
   Heart,
   Home,
   LayoutDashboard,
@@ -46,10 +47,10 @@ export const SIDEBAR_NAV_GROUPS: NavGroup[] = [
     id: 'workspace',
     label: 'Workspace',
     items: [
-      { href: '/collections', label: 'My Collections', icon: LibraryBig },
+      { href: '/collections', label: 'Collections', icon: LibraryBig },
       { href: '/library', label: 'Library', icon: Bookmark },
+      { href: '/projects', label: 'Projects', icon: FolderBookmark },
       { href: '/tasks', label: 'Tasks', icon: ListTodo },
-      { href: '/favorites', label: 'Favorites', icon: Heart },
     ],
   },
   {

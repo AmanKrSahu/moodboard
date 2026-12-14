@@ -5,6 +5,7 @@ export const LUCIDE_ICON_NAMES = Object.keys(icons).sort((a, b) => a.localeCompa
 
 export const FEATURED_COLLECTION_ICONS = [
   'LibraryBig',
+  'FolderBookmark',
   'Folder',
   'Cpu',
   'Atom',

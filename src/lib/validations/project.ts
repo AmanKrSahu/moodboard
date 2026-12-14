@@ -1,0 +1,26 @@
+import { z } from 'zod';
+
+const hexColorRegex = /^#[0-9A-Fa-f]{6}$/;
+
+export const projectStatusSchema = z.enum(['active', 'on_hold', 'completed']);
+
+export const projectSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Project name is required.')
+    .max(60, 'Project name must be 60 characters or fewer.'),
+  description: z
+    .string()
+    .trim()
+    .max(240, 'Description must be 240 characters or fewer.')
+    .optional()
+    .or(z.literal('')),
+  icon: z.string().trim().max(60).optional().or(z.literal('')),
+  color: z.string().trim().regex(hexColorRegex, 'Color must be a valid hex value (e.g. #6366F1).'),
+  status: projectStatusSchema.default('active'),
+  dueDate: z.string().optional().nullable().or(z.literal('')),
+});
+
+export type ProjectInput = z.input<typeof projectSchema>;
+export type ParsedProjectInput = z.output<typeof projectSchema>;

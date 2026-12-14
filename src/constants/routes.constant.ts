@@ -2,6 +2,7 @@ export const PROTECTED_PREFIXES = [
   '/dashboard',
   '/collections',
   '/library',
+  '/projects',
   '/tasks',
   '/favorites',
   '/settings',

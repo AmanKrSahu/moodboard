@@ -5,6 +5,7 @@ import { useApiQuery } from '@/hooks/api/use-api';
 import { VAULT_QUERY_KEYS } from '@/hooks/api/use-vault';
 import type {
   Collection,
+  Project,
   SavedLink,
   Source,
   SourcePlatform,
@@ -16,6 +17,7 @@ import { CollectionFormModal } from '@/components/collections/collection-form-mo
 import { LinkFormModal } from '@/components/links/link-form-modal';
 import { NotesModal } from '@/components/links/notes-modal';
 import { VideoPlayerModal } from '@/components/links/video-player-modal';
+import { ProjectFormModal } from '@/components/projects/project-form-modal';
 import { SourceFormModal } from '@/components/sources/source-form-modal';
 import { TaskFormModal } from '@/components/tasks/task-form-modal';
 
@@ -30,6 +32,7 @@ export interface LinkSummaryOption {
 
 interface VaultActionsContextValue {
   collections: Collection[];
+  projects: Project[];
   sources: Source[];
   openQuickCapture: (defaultCollectionId?: string) => void;
   openQuickCaptureAndSelect: (onCreated: (id?: string) => void) => void;
@@ -40,10 +43,17 @@ interface VaultActionsContextValue {
   openCreateCollection: () => void;
   openCreateCollectionAndSelect: (onCreated: (id?: string) => void) => void;
   openEditCollection: (collection: Collection) => void;
+  openCreateProject: () => void;
+  openCreateProjectAndSelect: (onCreated: (id?: string) => void) => void;
+  openEditProject: (project: Project) => void;
   openCreateSource: () => void;
   openCreateSourceAndSelect: (onCreated: (id?: string) => void) => void;
   openEditSource: (source: Source) => void;
-  openCreateTask: (opts?: { defaultLinkId?: string | null; defaultStatus?: TaskStatus }) => void;
+  openCreateTask: (opts?: {
+    defaultLinkId?: string | null;
+    defaultProjectId?: string | null;
+    defaultStatus?: TaskStatus;
+  }) => void;
   openEditTask: (task: Task) => void;
 }
 
@@ -63,11 +73,13 @@ export function useVaultActions(): VaultActionsContextValue {
 
 export function VaultActionsProvider({
   collections: initialCollections,
+  projects: initialProjects,
   sources: initialSources,
   links: initialLinks,
   children,
 }: {
   collections?: Collection[];
+  projects?: Project[];
   sources?: Source[];
   links?: LinkSummaryOption[];
   children: React.ReactNode;
@@ -76,12 +88,17 @@ export function VaultActionsProvider({
     VAULT_QUERY_KEYS.collections,
     '/api/collections'
   );
+  const { data: projectsRes } = useApiQuery<Project[]>(VAULT_QUERY_KEYS.projects, '/api/projects');
   const { data: sourcesRes } = useApiQuery<Source[]>(VAULT_QUERY_KEYS.sources, '/api/sources');
   const { data: linksRes } = useApiQuery<SavedLink[]>(VAULT_QUERY_KEYS.links, '/api/links');
 
   const collections = React.useMemo(
     () => collectionsRes?.data ?? initialCollections ?? [],
     [collectionsRes?.data, initialCollections]
+  );
+  const projects = React.useMemo(
+    () => projectsRes?.data ?? initialProjects ?? [],
+    [projectsRes?.data, initialProjects]
   );
   const sources = React.useMemo(
     () => sourcesRes?.data ?? initialSources ?? [],
@@ -112,6 +129,12 @@ export function VaultActionsProvider({
     fn?: (id?: string) => void;
   }>({});
 
+  const [projectModalOpen, setProjectModalOpen] = React.useState(false);
+  const [editingProject, setEditingProject] = React.useState<Project | null>(null);
+  const [projectCreatedCb, setProjectCreatedCb] = React.useState<{
+    fn?: (id?: string) => void;
+  }>({});
+
   const [sourceModalOpen, setSourceModalOpen] = React.useState(false);
   const [editingSource, setEditingSource] = React.useState<Source | null>(null);
   const [sourceCreatedCb, setSourceCreatedCb] = React.useState<{
@@ -121,11 +144,13 @@ export function VaultActionsProvider({
   const [taskModalOpen, setTaskModalOpen] = React.useState(false);
   const [editingTask, setEditingTask] = React.useState<Task | null>(null);
   const [defaultTaskLinkId, setDefaultTaskLinkId] = React.useState<string | null>(null);
+  const [defaultTaskProjectId, setDefaultTaskProjectId] = React.useState<string | null>(null);
   const [defaultTaskStatus, setDefaultTaskStatus] = React.useState<TaskStatus>('todo');
 
   const value = React.useMemo<VaultActionsContextValue>(
     () => ({
       collections,
+      projects,
       sources,
       openQuickCapture: colId => {
         setEditingLink(null);
@@ -178,6 +203,21 @@ export function VaultActionsProvider({
         setCollectionCreatedCb({});
         setCollectionModalOpen(true);
       },
+      openCreateProject: () => {
+        setEditingProject(null);
+        setProjectCreatedCb({});
+        setProjectModalOpen(true);
+      },
+      openCreateProjectAndSelect: onCreated => {
+        setEditingProject(null);
+        setProjectCreatedCb({ fn: onCreated });
+        setProjectModalOpen(true);
+      },
+      openEditProject: project => {
+        setEditingProject(project);
+        setProjectCreatedCb({});
+        setProjectModalOpen(true);
+      },
       openCreateSource: () => {
         setEditingSource(null);
         setSourceCreatedCb({});
@@ -196,17 +236,19 @@ export function VaultActionsProvider({
       openCreateTask: opts => {
         setEditingTask(null);
         setDefaultTaskLinkId(opts?.defaultLinkId ?? null);
+        setDefaultTaskProjectId(opts?.defaultProjectId ?? null);
         setDefaultTaskStatus(opts?.defaultStatus ?? 'todo');
         setTaskModalOpen(true);
       },
       openEditTask: task => {
         setEditingTask(task);
         setDefaultTaskLinkId(task.linkId);
+        setDefaultTaskProjectId(task.projectId ?? null);
         setDefaultTaskStatus(task.status);
         setTaskModalOpen(true);
       },
     }),
-    [collections, sources]
+    [collections, projects, sources]
   );
 
   return (
@@ -235,6 +277,13 @@ export function VaultActionsProvider({
         onSuccess={collectionCreatedCb.fn}
       />
 
+      <ProjectFormModal
+        open={projectModalOpen}
+        onOpenChange={setProjectModalOpen}
+        editingProject={editingProject}
+        onSuccess={projectCreatedCb.fn}
+      />
+
       <SourceFormModal
         open={sourceModalOpen}
         onOpenChange={setSourceModalOpen}
@@ -246,8 +295,10 @@ export function VaultActionsProvider({
         open={taskModalOpen}
         onOpenChange={setTaskModalOpen}
         links={links}
+        projects={projects}
         editingTask={editingTask}
         defaultLinkId={defaultTaskLinkId}
+        defaultProjectId={defaultTaskProjectId}
         defaultStatus={defaultTaskStatus}
       />
     </VaultActionsContext.Provider>
