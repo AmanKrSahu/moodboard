@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import type { DashboardData, SavedLink } from '@/types';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import type { DashboardData, Project, SavedLink, Task } from '@/types';
 
 const longTitle =
   'Dylan Vaughn on Instagram: "S.I about to give us 11D, even though we’re only wired for 3D."';
@@ -31,6 +31,76 @@ const mockLink: SavedLink = {
   updatedAt: '2026-12-07T00:00:00.000Z',
 };
 
+const mockProject: Project = {
+  id: 'proj-1',
+  userId: 'u1',
+  name: 'Q4 Knowledge Sprint',
+  description: 'Organize research notes and deliverables',
+  icon: 'Rocket',
+  color: '#0EA5E9',
+  status: 'active',
+  isDefault: false,
+  dueDate: '2026-12-20T00:00:00.000Z',
+  createdAt: '2026-12-01T00:00:00.000Z',
+  updatedAt: '2026-12-07T00:00:00.000Z',
+  taskCounts: {
+    total: 4,
+    todo: 1,
+    in_progress: 1,
+    done: 2,
+    overdue: 1,
+  },
+};
+
+const mockDefaultProject: Project = {
+  id: 'proj-misc',
+  userId: 'u1',
+  name: 'Miscellaneous',
+  description: 'Default project for general and unassigned tasks.',
+  icon: 'Inbox',
+  color: '#64748B',
+  status: 'active',
+  isDefault: true,
+  dueDate: null,
+  createdAt: '2026-12-01T00:00:00.000Z',
+  updatedAt: '2026-12-01T00:00:00.000Z',
+  taskCounts: {
+    total: 0,
+    todo: 0,
+    in_progress: 0,
+    done: 0,
+    overdue: 0,
+  },
+};
+
+const mockTask: Task = {
+  id: 'task-1',
+  userId: 'u1',
+  projectId: 'proj-1',
+  projectName: 'Q4 Knowledge Sprint',
+  projectColor: '#0EA5E9',
+  projectIcon: 'Rocket',
+  projectIsDefault: false,
+  linkId: null,
+  linkTitle: null,
+  linkUrl: null,
+  linkPlatform: null,
+  linkSourceType: null,
+  linkSourceId: null,
+  linkSourceName: null,
+  collectionId: null,
+  collectionName: null,
+  collectionColor: null,
+  title: 'Summarize key takeaways',
+  description: null,
+  status: 'in_progress',
+  priority: 'high',
+  dueDate: null,
+  completedAt: null,
+  createdAt: '2026-12-07T00:00:00.000Z',
+  updatedAt: '2026-12-07T00:00:00.000Z',
+};
+
 const mockDashboardData: DashboardData = {
   stats: {
     totalLinks: 1,
@@ -38,9 +108,13 @@ const mockDashboardData: DashboardData = {
     pinnedLinks: 0,
     unannotatedLinks: 1,
     totalCollections: 1,
-    pendingTasks: 0,
-    completedTasks: 0,
-    overdueTasks: 0,
+    totalProjects: 2,
+    activeProjects: 2,
+    onHoldProjects: 0,
+    completedProjects: 0,
+    pendingTasks: 1,
+    completedTasks: 2,
+    overdueTasks: 1,
     dueSoonTasks: 0,
   },
   categoryCounts: { video: 1, post: 0, reading: 0 },
@@ -67,14 +141,16 @@ const mockDashboardData: DashboardData = {
       sourceCounts: { video: 1, post: 0, reading: 0 },
     },
   ],
+  projects: [mockDefaultProject, mockProject],
   recentlySavedLinks: [mockLink],
-  actionTasks: [],
+  actionTasks: [mockTask],
 };
 
 vi.mock('@/components/vault/vault-action-context', () => ({
   useVaultActions: () => ({
     openQuickCapture: vi.fn(),
     openCreateCollection: vi.fn(),
+    openCreateProject: vi.fn(),
     openCreateTask: vi.fn(),
     openEditTask: vi.fn(),
   }),
@@ -85,35 +161,104 @@ vi.mock('@/hooks/api/use-vault', () => ({
     data: { success: true, data: initialData },
   }),
   useLinksQuery: (initialLinks: SavedLink[]) => ({ data: { success: true, data: initialLinks } }),
-  useTasksQuery: () => ({ data: { success: true, data: [] } }),
+  useTasksQuery: (initialTasks: Task[]) => ({ data: { success: true, data: initialTasks } }),
   useTaskMutations: () => ({ updateTaskStatus: vi.fn() }),
 }));
 
 import { DashboardClient } from '@/components/dashboard/dashboard-client';
 
-describe('DashboardClient mobile bounds', () => {
-  it('constrains Recent Links and Action Queue grid and cards with grid-cols-1 and min-w-0', () => {
-    render(<DashboardClient data={mockDashboardData} allLinks={[mockLink]} allTasks={[]} />);
+describe('DashboardClient', () => {
+  it('constrains all 4 dashboard cards and grids with grid-cols-1, lg:grid-cols-2, and min-w-0', () => {
+    render(
+      <DashboardClient data={mockDashboardData} allLinks={[mockLink]} allTasks={[mockTask]} />
+    );
 
     const recentHeading = screen.getByRole('heading', { name: 'Recent Links' });
     const recentCard = recentHeading.closest('.rounded-xl');
     const actionHeading = screen.getByRole('heading', { name: 'Action Queue' });
     const actionCard = actionHeading.closest('.rounded-xl');
+    const projectsHeading = screen.getByRole('heading', { name: 'Projects' });
+    const projectsCard = projectsHeading.closest('.rounded-xl');
+    const libraryHeading = screen.getByRole('heading', { name: 'Library Overview' });
+    const libraryCard = libraryHeading.closest('.rounded-xl');
 
     expect(recentCard?.className).toContain('min-w-0');
     expect(actionCard?.className).toContain('min-w-0');
+    expect(projectsCard?.className).toContain('min-w-0');
+    expect(libraryCard?.className).toContain('min-w-0');
+
     expect(recentCard?.parentElement?.className).toContain('grid-cols-1');
     expect(recentCard?.parentElement?.className).toContain('lg:grid-cols-2');
+    expect(projectsCard?.parentElement?.className).toContain('grid-cols-1');
+    expect(projectsCard?.parentElement?.className).toContain('lg:grid-cols-2');
 
     const linkTitle = screen.getByRole('link', { name: longTitle });
     expect(linkTitle.className).toContain('truncate');
     expect(linkTitle.parentElement?.className).toContain('min-w-0');
     expect(linkTitle.parentElement?.className).toContain('flex-1');
+  });
+
+  it('displays project metrics, prioritized projects card, and task project badge', () => {
+    render(
+      <DashboardClient data={mockDashboardData} allLinks={[mockLink]} allTasks={[mockTask]} />
+    );
+
+    expect(screen.getByRole('link', { name: /projects\s*2\s*2 active/i })).toHaveAttribute(
+      'href',
+      '/projects'
+    );
+
+    const projectsCard = screen
+      .getByRole('heading', { name: 'Projects' })
+      .closest('.rounded-xl') as HTMLElement;
+    const projectRowLink = within(projectsCard).getByRole('link', {
+      name: /Q4 Knowledge Sprint/i,
+    });
+    expect(projectRowLink).toHaveAttribute('href', '/projects/proj-1');
+    expect(projectRowLink).toHaveTextContent('2/4 tasks');
+    expect(projectRowLink).toHaveTextContent('50%');
+    expect(projectRowLink).toHaveTextContent('1 overdue');
+
+    // Task in Action Queue links to its non-default project
+    const actionCard = screen
+      .getByRole('heading', { name: 'Action Queue' })
+      .closest('.rounded-xl') as HTMLElement;
+    const taskProjectLink = within(actionCard).getByRole('link', { name: 'Q4 Knowledge Sprint' });
+    expect(taskProjectLink).toHaveAttribute('href', '/projects/proj-1');
+  });
+
+  it('switches cleanly between Collections and Top Sources inside Library Overview', () => {
+    render(
+      <DashboardClient data={mockDashboardData} allLinks={[mockLink]} allTasks={[mockTask]} />
+    );
+
+    expect(screen.getByRole('link', { name: /Scientific Theory/i })).toHaveAttribute(
+      'href',
+      '/collections/col-1'
+    );
+
+    const sourcesTab = screen.getByRole('tab', { name: 'Top Sources' });
+    fireEvent.mouseDown(sourcesTab, { button: 0 });
+    fireEvent.click(sourcesTab);
 
     expect(screen.getByText('1 total')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /instagram\s*100%\s*1/i })).toHaveAttribute(
       'href',
       '/library?source=src-ig'
     );
+  });
+
+  it('includes matching projects in global search results', () => {
+    render(
+      <DashboardClient data={mockDashboardData} allLinks={[mockLink]} allTasks={[mockTask]} />
+    );
+
+    const searchInput = screen.getByPlaceholderText('Search links, projects, and tasks...');
+    fireEvent.change(searchInput, { target: { value: 'Sprint' } });
+
+    expect(
+      screen.getByText(/Search results \(0 links, 1 projects, 1 tasks\)/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Matching Projects' })).toBeInTheDocument();
   });
 });

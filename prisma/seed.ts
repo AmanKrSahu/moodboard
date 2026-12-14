@@ -69,6 +69,26 @@ export const DEFAULT_SOURCE_SEEDS: SourceSeedTemplate[] = [
   },
 ];
 
+export interface ProjectSeedTemplate {
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  status: 'active' | 'on_hold' | 'completed';
+  isDefault: boolean;
+}
+
+export const DEFAULT_PROJECT_SEEDS: ProjectSeedTemplate[] = [
+  {
+    name: 'Miscellaneous',
+    description: 'Default project for general and unassigned tasks.',
+    icon: 'Inbox',
+    color: '#64748B',
+    status: 'active',
+    isDefault: true,
+  },
+];
+
 export const DEFAULT_COLLECTION_SEEDS: CollectionSeedTemplate[] = [
   {
     name: 'Ideas & Inspiration',
@@ -190,6 +210,44 @@ export async function seedDefaultSourcesForUser(
   return result.count;
 }
 
+/**
+ * Seeds default projects (e.g. built-in Miscellaneous) for a specific user.
+ */
+export async function seedDefaultProjectsForUser(
+  prisma: PrismaClient,
+  userId: string
+): Promise<number> {
+  const existing = await prisma.project.findMany({
+    where: { userId },
+    select: { name: true, isDefault: true },
+  });
+
+  const existingNames = new Set(existing.map(proj => proj.name.trim().toLowerCase()));
+  const hasDefault = existing.some(proj => proj.isDefault);
+  const missing = DEFAULT_PROJECT_SEEDS.filter(
+    proj => !(proj.isDefault && hasDefault) && !existingNames.has(proj.name.trim().toLowerCase())
+  );
+
+  if (missing.length === 0) {
+    return 0;
+  }
+
+  const result = await prisma.project.createMany({
+    data: missing.map(proj => ({
+      userId,
+      name: proj.name,
+      description: proj.description,
+      icon: proj.icon,
+      color: proj.color,
+      status: proj.status,
+      isDefault: proj.isDefault,
+    })),
+    skipDuplicates: true,
+  });
+
+  return result.count;
+}
+
 function getCliUserTarget(): string | undefined {
   const arg = process.argv.find(item => item.startsWith('--user='));
   if (arg) {
@@ -227,36 +285,48 @@ async function runSeedCli() {
       }
       const createdCollections = await seedDefaultCollectionsForUser(prisma, user.id);
       const createdSources = await seedDefaultSourcesForUser(prisma, user.id);
+      const createdProjects = await seedDefaultProjectsForUser(prisma, user.id);
       console.log(
-        `Seeded ${createdCollections} collection(s) and ${createdSources} source(s) for ${user.email}.`
+        `Seeded ${createdCollections} collection(s), ${createdSources} source(s), and ${createdProjects} project(s) for ${user.email}.`
       );
       return;
     }
 
     const usersNeedingSeeds = await prisma.user.findMany({
       where: {
-        OR: [{ collections: { none: {} } }, { sources: { none: {} } }],
+        OR: [
+          { collections: { none: {} } },
+          { sources: { none: {} } },
+          { projects: { none: { isDefault: true } } },
+        ],
       },
       select: { id: true, email: true },
     });
 
     if (usersNeedingSeeds.length === 0) {
       console.log(
-        'No users needing default collections or sources found. Pass --user=<email|id> to target a user.'
+        'No users needing default collections, sources, or projects found. Pass --user=<email|id> to target a user.'
       );
       return;
     }
 
     let totalCollections = 0;
     let totalSources = 0;
+    let totalProjects = 0;
     for (const user of usersNeedingSeeds) {
       const colCount = await seedDefaultCollectionsForUser(prisma, user.id);
       const srcCount = await seedDefaultSourcesForUser(prisma, user.id);
+      const projCount = await seedDefaultProjectsForUser(prisma, user.id);
       totalCollections += colCount;
       totalSources += srcCount;
-      console.log(`Seeded ${colCount} collection(s) and ${srcCount} source(s) for ${user.email}.`);
+      totalProjects += projCount;
+      console.log(
+        `Seeded ${colCount} collection(s), ${srcCount} source(s), and ${projCount} project(s) for ${user.email}.`
+      );
     }
-    console.log(`Done. Created ${totalCollections} collection(s) and ${totalSources} source(s).`);
+    console.log(
+      `Done. Created ${totalCollections} collection(s), ${totalSources} source(s), and ${totalProjects} project(s).`
+    );
   } finally {
     await prisma.$disconnect();
   }

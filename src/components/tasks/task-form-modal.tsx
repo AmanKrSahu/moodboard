@@ -1,16 +1,17 @@
 'use client';
 
 import * as React from 'react';
-import { CircleFadingPlus, Loader2 } from 'lucide-react';
+import { CircleFadingPlus, FolderBookmark, Loader2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from '@/components/ui/toast';
+import { DEFAULT_PROJECT_NAME } from '@/constants/projects.constant';
 import { useTaskMutations } from '@/hooks/api/use-vault';
 import {
   useOptionalVaultActions,
   type LinkSummaryOption,
 } from '@/components/vault/vault-action-context';
 import { getLinkDisplayTitle, getPlatformLabel } from '@/lib/utils/source';
-import type { Task, TaskPriority, TaskStatus } from '@/types';
+import type { Project, Task, TaskPriority, TaskStatus } from '@/types';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import {
@@ -32,6 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { CollectionIcon } from '@/components/collections/collection-icon';
 import { SourceTypeIcon } from '@/components/links/link-thumbnail';
 
 function parseDateValue(isoString: string | null | undefined): Date | undefined {
@@ -44,22 +46,39 @@ function parseDateValue(isoString: string | null | undefined): Date | undefined 
 function TaskFormModalInner({
   onClose,
   links,
+  projects,
   editingTask,
   defaultLinkId,
+  defaultProjectId,
   defaultStatus,
 }: {
   onClose: () => void;
   links: LinkSummaryOption[];
+  projects: Project[];
   editingTask?: Task | null;
   defaultLinkId?: string | null;
+  defaultProjectId?: string | null;
   defaultStatus: TaskStatus;
 }) {
   const { createTask, updateTask } = useTaskMutations();
   const vaultActions = useOptionalVaultActions();
   const isEditing = Boolean(editingTask);
 
+  const fallbackProjectId = React.useMemo(() => {
+    if (defaultProjectId && projects.some(p => p.id === defaultProjectId)) {
+      return defaultProjectId;
+    }
+    const misc = projects.find(
+      p => p.isDefault || p.name.toLowerCase() === DEFAULT_PROJECT_NAME.toLowerCase()
+    );
+    return misc?.id ?? projects[0]?.id ?? '';
+  }, [projects, defaultProjectId]);
+
   const [title, setTitle] = React.useState(editingTask?.title ?? '');
   const [description, setDescription] = React.useState(editingTask?.description ?? '');
+  const [projectId, setProjectId] = React.useState<string>(
+    editingTask?.projectId ?? fallbackProjectId
+  );
   const [linkId, setLinkId] = React.useState<string>(
     editingTask ? (editingTask.linkId ?? '') : (defaultLinkId ?? '')
   );
@@ -70,6 +89,9 @@ function TaskFormModalInner({
   );
   const [submitting, setSubmitting] = React.useState(false);
 
+  const activeProjectId =
+    projectId && projects.some(p => p.id === projectId) ? projectId : fallbackProjectId;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -79,6 +101,7 @@ function TaskFormModalInner({
 
     setSubmitting(true);
     try {
+      const resolvedProjectId = activeProjectId ? activeProjectId : null;
       const resolvedLinkId = linkId ? linkId : null;
       const resolvedDueDate = dueDate ? `${format(dueDate, 'yyyy-MM-dd')}T12:00:00.000Z` : null;
 
@@ -87,6 +110,7 @@ function TaskFormModalInner({
           id: editingTask.id,
           title,
           description,
+          projectId: resolvedProjectId,
           linkId: resolvedLinkId,
           status,
           priority,
@@ -96,6 +120,7 @@ function TaskFormModalInner({
         await createTask({
           title,
           description,
+          projectId: resolvedProjectId,
           linkId: resolvedLinkId,
           status,
           priority,
@@ -141,8 +166,56 @@ function TaskFormModalInner({
             placeholder="Steps or context..."
             value={description}
             onChange={e => setDescription(e.target.value)}
-            className="min-h-[80px]"
+            className="min-h-20"
           />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="task-project">Project</Label>
+          <Select
+            value={activeProjectId}
+            onValueChange={v => {
+              if (v === '__new__') {
+                vaultActions?.openCreateProjectAndSelect(newProjectId => {
+                  if (newProjectId) setProjectId(newProjectId);
+                });
+                return;
+              }
+              setProjectId(v);
+            }}
+          >
+            <SelectTrigger id="task-project">
+              <SelectValue placeholder="Miscellaneous (default)" />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map(project => (
+                <SelectItem key={project.id} value={project.id}>
+                  <span className="flex w-full min-w-0 items-center gap-2">
+                    <CollectionIcon
+                      name={project.icon || (project.isDefault ? 'Inbox' : 'FolderBookmark')}
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: project.color }}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                    {project.isDefault && (
+                      <span className="shrink-0 text-[11px] text-muted-foreground">Default</span>
+                    )}
+                  </span>
+                </SelectItem>
+              ))}
+              {vaultActions && (
+                <>
+                  {projects.length > 0 && <SelectSeparator />}
+                  <SelectItem value="__new__" className="font-medium text-foreground">
+                    <span className="flex items-center gap-2">
+                      <FolderBookmark className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <span>New project</span>
+                    </span>
+                  </SelectItem>
+                </>
+              )}
+            </SelectContent>
+          </Select>
         </div>
 
         <div className="space-y-1.5">
@@ -267,15 +340,19 @@ export function TaskFormModal({
   open,
   onOpenChange,
   links,
+  projects = [],
   editingTask,
   defaultLinkId,
+  defaultProjectId,
   defaultStatus = 'todo',
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   links: LinkSummaryOption[];
+  projects?: Project[];
   editingTask?: Task | null;
   defaultLinkId?: string | null;
+  defaultProjectId?: string | null;
   defaultStatus?: TaskStatus;
 }) {
   return (
@@ -283,11 +360,13 @@ export function TaskFormModal({
       <DialogContent className="sm:max-w-lg">
         {open ? (
           <TaskFormModalInner
-            key={`${editingTask?.id ?? 'new'}-${defaultLinkId ?? 'none'}-${defaultStatus}`}
+            key={`${editingTask?.id ?? 'new'}-${defaultLinkId ?? 'none'}-${defaultProjectId ?? 'misc'}-${defaultStatus}`}
             onClose={() => onOpenChange(false)}
             links={links}
+            projects={projects}
             editingTask={editingTask}
             defaultLinkId={defaultLinkId}
+            defaultProjectId={defaultProjectId}
             defaultStatus={defaultStatus}
           />
         ) : null}

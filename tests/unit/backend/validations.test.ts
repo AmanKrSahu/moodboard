@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { loginSchema, registerSchema } from '@/lib/validations/auth';
 import { collectionSchema } from '@/lib/validations/collection';
+import { projectSchema } from '@/lib/validations/project';
 import { createLinkSchema } from '@/lib/validations/link';
 import { sourceSchema } from '@/lib/validations/source';
 import { createTaskSchema } from '@/lib/validations/task';
@@ -89,10 +90,33 @@ describe('Zod Validation Schemas', () => {
     expect(
       createTaskSchema.safeParse({
         title: 'Build prototype',
+        projectId: TEST_IDS.collectionId,
         linkId: TEST_IDS.linkId,
         status: 'todo',
         priority: 'high',
       }).success
     ).toBe(true);
+
+    expect(
+      createTaskSchema.safeParse({
+        title: 'Standalone task without project',
+        projectId: null,
+      }).success
+    ).toBe(true);
+
+    expect(
+      projectSchema.safeParse({
+        name: 'Portfolio Redesign',
+        color: '#6366F1',
+        status: 'active',
+      }).success
+    ).toBe(true);
+
+    expect(
+      projectSchema.safeParse({
+        name: '',
+        color: '#6366F1',
+      }).success
+    ).toBe(false);
   });
 });

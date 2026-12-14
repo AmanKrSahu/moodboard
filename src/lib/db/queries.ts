@@ -1,9 +1,13 @@
 import { getPrisma } from '@/lib/db/prisma';
+import { backfillOrphanTasksToProject, ensureMiscellaneousProject } from '@/lib/db/projects';
 import type { Prisma } from '@/generated/prisma/client';
 import type {
   Collection,
   CollectionSourceCounts,
   DashboardData,
+  Project,
+  ProjectStatus,
+  ProjectTaskCounts,
   SavedLink,
   Source,
   SourcePlatform,
@@ -33,6 +37,7 @@ type LinkWithRelations = Prisma.SavedLinkGetPayload<{
 
 type TaskWithRelations = Prisma.TaskGetPayload<{
   include: {
+    project: true;
     link: {
       include: {
         collection: true;
@@ -115,6 +120,11 @@ function mapTask(row: TaskWithRelations): Task {
   return {
     id: row.id,
     userId: row.userId,
+    projectId: row.projectId ?? null,
+    projectName: row.project?.name ?? null,
+    projectColor: row.project?.color ?? null,
+    projectIcon: row.project?.icon ?? null,
+    projectIsDefault: row.project?.isDefault ?? false,
     linkId: row.linkId,
     linkTitle: row.link?.title ?? null,
     linkUrl: row.link?.url ?? null,
@@ -148,6 +158,7 @@ const LINK_INCLUDE = {
 } satisfies Prisma.SavedLinkInclude;
 
 const TASK_INCLUDE = {
+  project: true,
   link: {
     include: {
       collection: true,
@@ -297,13 +308,164 @@ export async function getUserTags(userId: string): Promise<Tag[]> {
   return rows;
 }
 
+function mapProject(
+  row: Prisma.ProjectGetPayload<object>,
+  taskCounts?: ProjectTaskCounts
+): Project {
+  return {
+    id: row.id,
+    userId: row.userId,
+    name: row.name,
+    description: row.description,
+    icon: row.icon,
+    color: row.color,
+    status: (row.status as ProjectStatus) || 'active',
+    isDefault: row.isDefault,
+    dueDate: row.dueDate ? row.dueDate.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    taskCounts: taskCounts ?? {
+      total: 0,
+      todo: 0,
+      in_progress: 0,
+      done: 0,
+      overdue: 0,
+    },
+  };
+}
+
+export async function getUserProjects(userId: string): Promise<Project[]> {
+  const prisma = getPrisma();
+  const defaultProject = await ensureMiscellaneousProject(prisma, userId);
+  await backfillOrphanTasksToProject(prisma, userId, defaultProject.id);
+
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  const [rows, groupedCounts, overdueGrouped] = await Promise.all([
+    prisma.project.findMany({
+      where: { userId },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.task.groupBy({
+      by: ['projectId', 'status'],
+      where: { userId, projectId: { not: null } },
+      _count: { _all: true },
+    }),
+    prisma.task.groupBy({
+      by: ['projectId'],
+      where: {
+        userId,
+        projectId: { not: null },
+        status: { in: ['todo', 'in_progress'] },
+        dueDate: { lt: todayStart },
+      },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const countsMap = new Map<string, ProjectTaskCounts>();
+  for (const entry of groupedCounts) {
+    if (!entry.projectId) continue;
+    const existing = countsMap.get(entry.projectId) ?? {
+      total: 0,
+      todo: 0,
+      in_progress: 0,
+      done: 0,
+      overdue: 0,
+    };
+    const count = entry._count._all;
+    existing.total += count;
+    if (entry.status === 'todo' || entry.status === 'in_progress' || entry.status === 'done') {
+      existing[entry.status] += count;
+    }
+    countsMap.set(entry.projectId, existing);
+  }
+
+  for (const entry of overdueGrouped) {
+    if (!entry.projectId) continue;
+    const existing = countsMap.get(entry.projectId) ?? {
+      total: 0,
+      todo: 0,
+      in_progress: 0,
+      done: 0,
+      overdue: 0,
+    };
+    existing.overdue = entry._count._all;
+    countsMap.set(entry.projectId, existing);
+  }
+
+  rows.sort((a, b) => {
+    const aDef = a.isDefault ? 1 : 0;
+    const bDef = b.isDefault ? 1 : 0;
+    if (aDef !== bDef) return aDef - bDef;
+    return a.name.localeCompare(b.name);
+  });
+
+  return rows.map(row => mapProject(row, countsMap.get(row.id)));
+}
+
+export async function getProjectById(userId: string, projectId: string): Promise<Project | null> {
+  const prisma = getPrisma();
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  const [row, groupedCounts, overdueCount] = await Promise.all([
+    prisma.project.findFirst({
+      where: { id: projectId, userId },
+    }),
+    prisma.task.groupBy({
+      by: ['status'],
+      where: { userId, projectId },
+      _count: { _all: true },
+    }),
+    prisma.task.count({
+      where: {
+        userId,
+        projectId,
+        status: { in: ['todo', 'in_progress'] },
+        dueDate: { lt: todayStart },
+      },
+    }),
+  ]);
+
+  if (!row) return null;
+
+  const taskCounts: ProjectTaskCounts = {
+    total: 0,
+    todo: 0,
+    in_progress: 0,
+    done: 0,
+    overdue: overdueCount,
+  };
+  for (const entry of groupedCounts) {
+    const count = entry._count._all;
+    taskCounts.total += count;
+    if (entry.status === 'todo' || entry.status === 'in_progress' || entry.status === 'done') {
+      taskCounts[entry.status] += count;
+    }
+  }
+
+  return mapProject(row, taskCounts);
+}
+
 export async function getUserTasks(userId: string): Promise<Task[]> {
   const prisma = getPrisma();
-  const rows = await prisma.task.findMany({
+  let rows = await prisma.task.findMany({
     where: { userId },
     include: TASK_INCLUDE,
     orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
   });
+
+  if (rows.some(row => !row.projectId)) {
+    const defaultProject = await ensureMiscellaneousProject(prisma, userId);
+    await backfillOrphanTasksToProject(prisma, userId, defaultProject.id);
+    rows = await prisma.task.findMany({
+      where: { userId },
+      include: TASK_INCLUDE,
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
+    });
+  }
 
   const statusOrder: Record<string, number> = {
     in_progress: 0,
@@ -364,6 +526,7 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
     openTaskRows,
     categoryGrouped,
     collections,
+    projects,
     sources,
   ] = await Promise.all([
     prisma.savedLink.count({ where: { userId } }),
@@ -408,6 +571,7 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
       _count: { _all: true },
     }),
     getUserCollections(userId),
+    getUserProjects(userId),
     getUserSources(userId),
   ]);
 
@@ -443,6 +607,10 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
     })
     .slice(0, 6);
 
+  const activeProjects = projects.filter(p => p.status === 'active').length;
+  const onHoldProjects = projects.filter(p => p.status === 'on_hold').length;
+  const completedProjects = projects.filter(p => p.status === 'completed').length;
+
   return {
     stats: {
       totalLinks,
@@ -450,6 +618,10 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
       pinnedLinks,
       unannotatedLinks,
       totalCollections,
+      totalProjects: projects.length,
+      activeProjects,
+      onHoldProjects,
+      completedProjects,
       pendingTasks,
       overdueTasks,
       dueSoonTasks,
@@ -460,5 +632,6 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
     recentlySavedLinks: recentlySavedRows.map(mapLink),
     actionTasks: sortedActionTasks,
     collections,
+    projects,
   };
 }

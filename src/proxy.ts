@@ -44,6 +44,7 @@ export const config = {
     '/dashboard/:path*',
     '/collections/:path*',
     '/library/:path*',
+    '/projects/:path*',
     '/tasks/:path*',
     '/favorites/:path*',
     '/settings/:path*',

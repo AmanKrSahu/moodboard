@@ -22,6 +22,7 @@ model User {
   savedLinks    SavedLink[]
   tags          Tag[]
   tasks         Task[]
+  projects      Project[]
 
   @@map("user")
 }
@@ -169,9 +170,30 @@ model LinkTag {
   @@map("link_tags")
 }
 
+model Project {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  name        String
+  description String?
+  icon        String?
+  color       String    @default("#6366F1")
+  status      String    @default("active")
+  isDefault   Boolean   @default(false) @map("is_default")
+  dueDate     DateTime? @map("due_date") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks       Task[]
+
+  @@unique([userId, name], map: "projects_user_name_unique")
+  @@index([userId], map: "projects_user_id_idx")
+  @@map("projects")
+}
+
 model Task {
   id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId      String     @map("user_id") @db.Uuid
+  projectId   String?    @map("project_id") @db.Uuid
   linkId      String?    @map("link_id") @db.Uuid
   title       String
   description String?
@@ -182,9 +204,11 @@ model Task {
   createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project     Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
   link        SavedLink? @relation(fields: [linkId], references: [id], onDelete: SetNull)
 
   @@index([userId], map: "tasks_user_id_idx")
+  @@index([projectId], map: "tasks_project_id_idx")
   @@index([linkId], map: "tasks_link_id_idx")
   @@index([userId, status], map: "tasks_user_status_idx")
   @@index([userId, dueDate], map: "tasks_user_due_date_idx")

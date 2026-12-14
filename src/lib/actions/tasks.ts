@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { getPrisma } from '@/lib/db/prisma';
+import { ensureMiscellaneousProject } from '@/lib/db/projects';
 import { requireActionUser } from '@/lib/auth/session';
 import {
   createTaskSchema,
@@ -15,6 +16,7 @@ import type { TaskStatus } from '@/types';
 
 function revalidateTaskViews(linkId?: string | null) {
   revalidatePath('/dashboard');
+  revalidatePath('/projects');
   revalidatePath('/tasks');
   revalidatePath('/library');
   revalidatePath('/favorites');
@@ -38,7 +40,21 @@ export async function createTaskAction(
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
-    const { title, description, linkId, status, priority, dueDate } = parsed.data;
+    const { title, description, projectId, linkId, status, priority, dueDate } = parsed.data;
+
+    let resolvedProjectId = projectId ?? null;
+    if (resolvedProjectId) {
+      const project = await prisma.project.findFirst({
+        where: { id: resolvedProjectId, userId: user.id },
+        select: { id: true },
+      });
+      if (!project) {
+        return { success: false, error: 'Selected project was not found.' };
+      }
+    } else {
+      const miscProject = await ensureMiscellaneousProject(prisma, user.id);
+      resolvedProjectId = miscProject.id;
+    }
 
     if (linkId) {
       const link = await prisma.savedLink.findFirst({
@@ -56,6 +72,7 @@ export async function createTaskAction(
     const created = await prisma.task.create({
       data: {
         userId: user.id,
+        projectId: resolvedProjectId,
         linkId: linkId || null,
         title,
         description: description || null,
@@ -109,6 +126,23 @@ export async function updateTaskAction(input: UpdateTaskInput): Promise<ActionRe
       }
     }
 
+    let resolvedProjectId: string | undefined;
+    if (parsed.data.projectId !== undefined) {
+      if (parsed.data.projectId) {
+        const project = await prisma.project.findFirst({
+          where: { id: parsed.data.projectId, userId: user.id },
+          select: { id: true },
+        });
+        if (!project) {
+          return { success: false, error: 'Selected project was not found.' };
+        }
+        resolvedProjectId = project.id;
+      } else {
+        const miscProject = await ensureMiscellaneousProject(prisma, user.id);
+        resolvedProjectId = miscProject.id;
+      }
+    }
+
     const completedAtUpdate =
       parsed.data.status !== undefined
         ? parsed.data.status === 'done'
@@ -123,6 +157,7 @@ export async function updateTaskAction(input: UpdateTaskInput): Promise<ActionRe
         ...(parsed.data.description !== undefined
           ? { description: parsed.data.description || null }
           : {}),
+        ...(resolvedProjectId !== undefined ? { projectId: resolvedProjectId } : {}),
         ...(parsed.data.linkId !== undefined ? { linkId: parsed.data.linkId } : {}),
         ...(parsed.data.priority !== undefined ? { priority: parsed.data.priority } : {}),
         ...(parsed.data.dueDate !== undefined

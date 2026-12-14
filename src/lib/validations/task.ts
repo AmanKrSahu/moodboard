@@ -15,6 +15,7 @@ export const createTaskSchema = z.object({
     .max(2000, 'Description must be 2,000 characters or fewer.')
     .optional()
     .or(z.literal('')),
+  projectId: z.string().uuid().nullable().optional(),
   linkId: z.string().uuid().nullable().optional(),
   status: taskStatusSchema.default('todo'),
   priority: taskPrioritySchema.default('medium'),
@@ -35,6 +36,7 @@ export const updateTaskSchema = z.object({
     .max(2000, 'Description must be 2,000 characters or fewer.')
     .nullable()
     .optional(),
+  projectId: z.string().uuid().nullable().optional(),
   linkId: z.string().uuid().nullable().optional(),
   status: taskStatusSchema.optional(),
   priority: taskPrioritySchema.optional(),
