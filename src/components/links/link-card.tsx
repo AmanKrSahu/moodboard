@@ -86,6 +86,7 @@ export function LinkCard({
   const [targetCollectionId, setTargetCollectionId] = React.useState(link.collectionId);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [failedThumbUrl, setFailedThumbUrl] = React.useState<string | null>(null);
 
   const displayTitle = getLinkDisplayTitle(link.title, link.url);
   const platformName = getPlatformLabel(link.platform, link.url);
@@ -304,6 +305,7 @@ export function LinkCard({
           <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-border/70 bg-muted sm:h-16 sm:w-16">
             <Link href={`/library/${link.id}`} className="block h-full w-full">
               <LinkThumbnail
+                linkId={link.id}
                 thumbnailUrl={link.thumbnailUrl}
                 title={displayTitle}
                 sourceType={link.sourceType}
@@ -313,13 +315,14 @@ export function LinkCard({
                 sourceColor={link.sourceColor}
                 url={link.url}
                 compact
+                onUnavailable={() => setFailedThumbUrl(link.thumbnailUrl ?? null)}
                 className="h-full w-full"
               />
             </Link>
             {videoAction && (videoAction.mode === 'external' || openPlayVideo) && (
               <ThumbnailPlayButton
                 title={displayTitle}
-                hasThumbnail={Boolean(link.thumbnailUrl)}
+                hasThumbnail={Boolean(link.thumbnailUrl) && failedThumbUrl !== link.thumbnailUrl}
                 compact
                 href={videoAction.mode === 'external' ? link.url : undefined}
                 providerLabel={
@@ -419,7 +422,7 @@ export function LinkCard({
     );
   }
 
-  const hasThumbnail = Boolean(link.thumbnailUrl);
+  const hasThumbnail = Boolean(link.thumbnailUrl) && failedThumbUrl !== link.thumbnailUrl;
 
   return (
     <>
@@ -430,6 +433,7 @@ export function LinkCard({
         >
           <Link href={`/library/${link.id}`} className="block h-full w-full">
             <LinkThumbnail
+              linkId={link.id}
               thumbnailUrl={link.thumbnailUrl}
               title={displayTitle}
               sourceType={link.sourceType}
@@ -438,6 +442,7 @@ export function LinkCard({
               sourceIcon={link.sourceIcon}
               sourceColor={link.sourceColor}
               url={link.url}
+              onUnavailable={() => setFailedThumbUrl(link.thumbnailUrl ?? null)}
               className="h-full w-full"
               imageClassName="transition-transform duration-300 group-hover:scale-105"
             />

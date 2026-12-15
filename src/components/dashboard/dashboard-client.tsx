@@ -70,6 +70,7 @@ function CompactLinkRow({ link }: { link: SavedLink }) {
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <Link href={`/library/${link.id}`} className="shrink-0">
           <LinkThumbnail
+            linkId={link.id}
             thumbnailUrl={link.thumbnailUrl}
             title={title}
             sourceType={link.sourceType}

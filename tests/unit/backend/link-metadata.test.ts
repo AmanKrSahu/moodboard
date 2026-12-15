@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchLinkMetadataPreview } from '@/lib/utils/link-metadata';
+import { fetchLinkMetadataPreview, fetchSafeThumbnailImage } from '@/lib/utils/link-metadata';
 
 describe('fetchLinkMetadataPreview', () => {
   const originalFetch = globalThis.fetch;
@@ -107,5 +107,31 @@ describe('fetchLinkMetadataPreview', () => {
       description: null,
       thumbnailUrl: null,
     });
+  });
+
+  it('validates and fetches raster images safely while blocking private hosts and SVG/HTML payloads', async () => {
+    const fetchSpy = vi.fn();
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    expect(await fetchSafeThumbnailImage('http://127.0.0.1/secret.png')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response('<svg></svg>', {
+        status: 200,
+        headers: { 'Content-Type': 'image/svg+xml' },
+      })
+    ) as unknown as typeof fetch;
+    expect(await fetchSafeThumbnailImage('https://example.com/icon.svg')).toBeNull();
+
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/jpeg' },
+      })
+    ) as unknown as typeof fetch;
+    const payload = await fetchSafeThumbnailImage('https://cdn.example.com/photo.jpg');
+    expect(payload?.contentType).toBe('image/jpeg');
+    expect(payload?.body.byteLength).toBe(3);
   });
 });

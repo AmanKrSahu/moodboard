@@ -7,7 +7,7 @@ export interface LinkMetadataPreview {
   thumbnailUrl: string | null;
 }
 
-function isPublicHostname(rawUrl: string): boolean {
+export function isPublicHostname(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
@@ -158,40 +158,118 @@ async function readLimitedHtml(res: Response, maxBytes = 524288): Promise<string
   return Buffer.concat(chunks).toString('utf8');
 }
 
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+export interface SafeImagePayload {
+  body: ArrayBuffer;
+  contentType: string;
+}
+
+export function createThumbnailImageResponse(payload: SafeImagePayload): Response {
+  return new Response(payload.body, {
+    status: 200,
+    headers: {
+      'Content-Type': payload.contentType,
+      'Cache-Control': 'private, max-age=3600, stale-while-revalidate=86400',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 /**
- * Fetches title, description, and thumbnail URL from a public URL using oEmbed and OpenGraph tags.
+ * Fetches an external raster image server-side with SSRF, redirect, MIME, and size guards.
  */
-export async function fetchLinkMetadataPreview(rawUrl: string): Promise<LinkMetadataPreview> {
-  const normalized = normalizeSourceUrl(rawUrl);
-  if (!normalized.valid || !isPublicHostname(normalized.normalizedUrl)) {
-    return { title: null, description: null, thumbnailUrl: null };
+export async function fetchSafeThumbnailImage(rawUrl: string): Promise<SafeImagePayload | null> {
+  const initialCheck = validateSafeImageUrl(rawUrl);
+  if (!initialCheck.valid || !initialCheck.url || !isPublicHostname(initialCheck.url)) {
+    return null;
   }
 
-  const oembed = await fetchOEmbedPreview(normalized.normalizedUrl, normalized.platform);
-  if (oembed && oembed.title && oembed.thumbnailUrl) {
-    return oembed;
-  }
-
+  let currentUrl: string = initialCheck.url;
   try {
-    const res = await fetch(normalized.normalizedUrl, {
+    let res: Response | null = null;
+    for (let hop = 0; hop < 4; hop++) {
+      res = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location) return null;
+        const nextUrl = new URL(location, currentUrl).toString();
+        const nextCheck = validateSafeImageUrl(nextUrl);
+        if (!nextCheck.valid || !nextCheck.url || !isPublicHostname(nextCheck.url)) {
+          return null;
+        }
+        currentUrl = nextCheck.url;
+        continue;
+      }
+      break;
+    }
+
+    if (!res || !res.ok) return null;
+
+    const rawType = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!ALLOWED_IMAGE_TYPES.has(rawType)) {
+      return null;
+    }
+
+    const declaredLen = Number(res.headers.get('content-length') ?? '0');
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_IMAGE_BYTES) {
+      return null;
+    }
+
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength === 0 || buf.byteLength > MAX_IMAGE_BYTES) {
+      return null;
+    }
+
+    return { body: buf, contentType: rawType };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchHtmlMetadataPreview(
+  targetUrl: string,
+  userAgent: string,
+  oembed: LinkMetadataPreview | null
+): Promise<LinkMetadataPreview | null> {
+  try {
+    const res = await fetch(targetUrl, {
       method: 'GET',
       redirect: 'follow',
       headers: {
         Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
-        'User-Agent': 'Mozilla/5.0 (compatible; MoodboardBot/1.0)',
+        'User-Agent': userAgent,
       },
       signal: AbortSignal.timeout(5000),
     });
 
-    const finalUrl = res.url || normalized.normalizedUrl;
+    const finalUrl = res.url || targetUrl;
     if (!res.ok || !isPublicHostname(finalUrl)) {
-      return oembed ?? { title: null, description: null, thumbnailUrl: null };
+      return null;
     }
 
     const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
     if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
-      return oembed ?? { title: null, description: null, thumbnailUrl: null };
+      return null;
     }
 
     const html = await readLimitedHtml(res);
@@ -222,6 +300,48 @@ export async function fetchLinkMetadataPreview(rawUrl: string): Promise<LinkMeta
 
     return { title, description, thumbnailUrl };
   } catch {
-    return oembed ?? { title: null, description: null, thumbnailUrl: null };
+    return null;
   }
+}
+
+/**
+ * Fetches title, description, and thumbnail URL from a public URL using oEmbed and OpenGraph tags.
+ */
+export async function fetchLinkMetadataPreview(rawUrl: string): Promise<LinkMetadataPreview> {
+  const normalized = normalizeSourceUrl(rawUrl);
+  if (!normalized.valid || !isPublicHostname(normalized.normalizedUrl)) {
+    return { title: null, description: null, thumbnailUrl: null };
+  }
+
+  const oembed = await fetchOEmbedPreview(normalized.normalizedUrl, normalized.platform);
+  if (oembed && oembed.title && oembed.thumbnailUrl) {
+    return oembed;
+  }
+
+  const primary = await fetchHtmlMetadataPreview(
+    normalized.normalizedUrl,
+    'Mozilla/5.0 (compatible; MoodboardBot/1.0)',
+    oembed
+  );
+
+  if (primary?.thumbnailUrl || normalized.platform !== 'instagram') {
+    return primary ?? oembed ?? { title: null, description: null, thumbnailUrl: null };
+  }
+
+  // Instagram frequently serves OpenGraph tags cleanly to social crawler user agents
+  const igFallback = await fetchHtmlMetadataPreview(
+    normalized.normalizedUrl,
+    'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+    oembed
+  );
+
+  if (igFallback) {
+    return {
+      title: igFallback.title ?? primary?.title ?? null,
+      description: igFallback.description ?? primary?.description ?? null,
+      thumbnailUrl: igFallback.thumbnailUrl ?? primary?.thumbnailUrl ?? null,
+    };
+  }
+
+  return primary ?? oembed ?? { title: null, description: null, thumbnailUrl: null };
 }
