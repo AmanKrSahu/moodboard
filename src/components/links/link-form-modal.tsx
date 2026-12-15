@@ -44,7 +44,7 @@ import {
 } from '@/components/ui/select';
 import { CollectionIcon } from '@/components/collections/collection-icon';
 import { MarkdownNotesEditor } from '@/components/links/markdown-notes';
-import { SourceTypeIcon } from '@/components/links/link-thumbnail';
+import { LinkThumbnail, SourceTypeIcon } from '@/components/links/link-thumbnail';
 
 function LinkFormModalInner({
   onClose,
@@ -452,13 +452,14 @@ function LinkFormModalInner({
             (fetchingMeta || title.trim() || thumbnailUrl.trim()) && (
               <div className="flex items-center gap-2.5 rounded-xl border border-border bg-muted/40 p-2">
                 {thumbnailUrl.trim() ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={thumbnailUrl}
-                    alt={title || 'Captured preview'}
-                    referrerPolicy="no-referrer"
-                    onError={() => setThumbnailUrl('')}
-                    className="h-10 w-14 shrink-0 rounded-lg border border-border object-cover bg-background"
+                  <LinkThumbnail
+                    thumbnailUrl={thumbnailUrl}
+                    title={title || 'Captured preview'}
+                    sourceType={sourceType}
+                    url={urlCheck.normalizedUrl}
+                    compact
+                    usePreviewProxy
+                    className="h-10 w-14 shrink-0 rounded-lg border border-border bg-background"
                   />
                 ) : (
                   <div className="flex h-10 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">

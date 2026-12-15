@@ -179,7 +179,7 @@ describe('DashboardClient', () => {
     const actionCard = actionHeading.closest('.rounded-xl');
     const projectsHeading = screen.getByRole('heading', { name: 'Projects' });
     const projectsCard = projectsHeading.closest('.rounded-xl');
-    const libraryHeading = screen.getByRole('heading', { name: 'Library Overview' });
+    const libraryHeading = screen.getByRole('heading', { name: 'Collections & Sources' });
     const libraryCard = libraryHeading.closest('.rounded-xl');
 
     expect(recentCard?.className).toContain('min-w-0');
@@ -227,7 +227,7 @@ describe('DashboardClient', () => {
     expect(taskProjectLink).toHaveAttribute('href', '/projects/proj-1');
   });
 
-  it('switches cleanly between Collections and Top Sources inside Library Overview', () => {
+  it('switches cleanly between Collections and Top Sources inside Collections & Sources', () => {
     render(
       <DashboardClient data={mockDashboardData} allLinks={[mockLink]} allTasks={[mockTask]} />
     );

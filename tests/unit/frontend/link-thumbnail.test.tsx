@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { LinkThumbnail } from '@/components/links/link-thumbnail';
 
@@ -45,5 +45,33 @@ describe('LinkThumbnail component', () => {
     fireEvent.error(img);
     expect(screen.queryByRole('img', { name: 'Sample Link' })).not.toBeInTheDocument();
     expect(screen.getByText('Medium')).toBeInTheDocument();
+  });
+
+  it('falls back to the same-origin proxy endpoint when linkId is provided before showing placeholder', () => {
+    const onUnavailable = vi.fn();
+    render(
+      <LinkThumbnail
+        linkId="link-42"
+        thumbnailUrl="https://cdn.example.com/expired.jpg"
+        title="Instagram Reel"
+        sourceType="video"
+        platform="instagram"
+        onUnavailable={onUnavailable}
+      />
+    );
+
+    const directImg = screen.getByRole('img', { name: 'Instagram Reel' });
+    expect(directImg).toHaveAttribute('src', 'https://cdn.example.com/expired.jpg');
+
+    fireEvent.error(directImg);
+    expect(onUnavailable).not.toHaveBeenCalled();
+
+    const proxyImg = screen.getByRole('img', { name: 'Instagram Reel' });
+    expect(proxyImg).toHaveAttribute('src', '/api/links/link-42/thumbnail');
+
+    fireEvent.error(proxyImg);
+    expect(onUnavailable).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('img', { name: 'Instagram Reel' })).not.toBeInTheDocument();
+    expect(screen.getByText('Instagram')).toBeInTheDocument();
   });
 });

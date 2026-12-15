@@ -63,7 +63,8 @@ function LinkMediaCard({
   videoAction: VideoPlayAction | null;
   onPlayVideo?: (link: SavedLink) => void;
 }) {
-  const hasThumbnail = Boolean(link.thumbnailUrl);
+  const [failedThumbUrl, setFailedThumbUrl] = React.useState<string | null>(null);
+  const hasThumbnail = Boolean(link.thumbnailUrl) && failedThumbUrl !== link.thumbnailUrl;
 
   return (
     <div
@@ -71,6 +72,7 @@ function LinkMediaCard({
       style={{ aspectRatio: '4 / 5' }}
     >
       <LinkThumbnail
+        linkId={link.id}
         thumbnailUrl={link.thumbnailUrl}
         title={displayTitle}
         sourceType={link.sourceType}
@@ -79,6 +81,7 @@ function LinkMediaCard({
         sourceIcon={link.sourceIcon}
         sourceColor={link.sourceColor}
         url={link.url}
+        onUnavailable={() => setFailedThumbUrl(link.thumbnailUrl ?? null)}
         className="h-full w-full"
       />
 

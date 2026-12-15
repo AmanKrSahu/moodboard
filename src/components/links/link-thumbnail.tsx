@@ -26,6 +26,7 @@ export function SourceTypeIcon({
  * 2. Falls back cleanly on load error or when absent to a minimal monochrome placeholder with source icon & label.
  */
 export function LinkThumbnail({
+  linkId,
   thumbnailUrl,
   title,
   sourceType = 'reading',
@@ -37,7 +38,10 @@ export function LinkThumbnail({
   className,
   imageClassName,
   compact = false,
+  usePreviewProxy = false,
+  onUnavailable,
 }: {
+  linkId?: string;
   thumbnailUrl: string | null | undefined;
   title: string;
   sourceType?: SourceType | null;
@@ -49,20 +53,53 @@ export function LinkThumbnail({
   className?: string;
   imageClassName?: string;
   compact?: boolean;
+  usePreviewProxy?: boolean;
+  onUnavailable?: () => void;
 }) {
-  const [failedUrl, setFailedUrl] = React.useState<string | null>(null);
-  const hasError = Boolean(thumbnailUrl && failedUrl === thumbnailUrl);
+  const [failedDirectUrl, setFailedDirectUrl] = React.useState<string | null>(null);
+  const [failedProxyKey, setFailedProxyKey] = React.useState<string | null>(null);
 
-  if (thumbnailUrl && !hasError) {
+  const trimmedUrl = thumbnailUrl?.trim() || null;
+  const proxyUrl = linkId
+    ? `/api/links/${encodeURIComponent(linkId)}/thumbnail`
+    : usePreviewProxy && trimmedUrl
+      ? `/api/links/thumbnail?url=${encodeURIComponent(trimmedUrl)}`
+      : null;
+  const proxyKey = trimmedUrl && proxyUrl ? `${proxyUrl}:${trimmedUrl}` : null;
+
+  const isMixedContentOnHttps =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    Boolean(trimmedUrl?.startsWith('http://'));
+
+  const directSrc =
+    trimmedUrl && !isMixedContentOnHttps && failedDirectUrl !== trimmedUrl ? trimmedUrl : null;
+  const fallbackProxySrc =
+    trimmedUrl && proxyUrl && proxyKey && failedProxyKey !== proxyKey ? proxyUrl : null;
+
+  const activeSrc = directSrc ?? fallbackProxySrc;
+
+  if (activeSrc) {
+    const usingDirect = activeSrc === directSrc;
     return (
       <div className={cn('relative overflow-hidden bg-muted', className)}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={thumbnailUrl}
+          src={activeSrc}
           alt={title}
           loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setFailedUrl(thumbnailUrl)}
+          onError={() => {
+            if (usingDirect && trimmedUrl) {
+              setFailedDirectUrl(trimmedUrl);
+              if (!fallbackProxySrc) {
+                onUnavailable?.();
+              }
+            } else if (proxyKey) {
+              setFailedProxyKey(proxyKey);
+              onUnavailable?.();
+            }
+          }}
           className={cn('absolute inset-0 h-full w-full object-cover', imageClassName)}
         />
       </div>
