@@ -757,8 +757,8 @@ export function DashboardClient({
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
-        <Card>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Card className="flex flex-col">
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <CardTitle>Projects</CardTitle>
@@ -788,7 +788,9 @@ export function DashboardClient({
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </CardHeader>
-          <CardContent>
+          <CardContent
+            className={cn(topProjects.length === 0 && 'flex flex-1 items-center justify-center')}
+          >
             {topProjects.length === 0 ? (
               <SectionEmptyPlaceholder
                 icon={FolderBookmark}
@@ -805,9 +807,9 @@ export function DashboardClient({
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="flex flex-col">
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-            <CardTitle>Library Overview</CardTitle>
+            <CardTitle>Collections &amp; Sources</CardTitle>
             <Link
               href={libraryTab === 'collections' ? '/collections' : '/settings'}
               className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
