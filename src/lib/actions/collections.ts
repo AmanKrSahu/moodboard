@@ -91,22 +91,24 @@ export async function updateCollectionAction(
     const prisma = getPrisma();
     const { name, description, icon, color } = parsed.data;
 
-    const existing = await prisma.collection.findFirst({
-      where: { id, userId: user.id },
-      select: { id: true },
-    });
+    const [existing, duplicate] = await Promise.all([
+      prisma.collection.findFirst({
+        where: { id, userId: user.id },
+        select: { id: true },
+      }),
+      prisma.collection.findFirst({
+        where: {
+          userId: user.id,
+          id: { not: id },
+          name: { equals: name, mode: 'insensitive' },
+        },
+        select: { id: true },
+      }),
+    ]);
+
     if (!existing) {
       return { success: false, error: 'Collection not found.' };
     }
-
-    const duplicate = await prisma.collection.findFirst({
-      where: {
-        userId: user.id,
-        id: { not: id },
-        name: { equals: name, mode: 'insensitive' },
-      },
-      select: { id: true },
-    });
     if (duplicate) {
       return {
         success: false,
@@ -150,77 +152,72 @@ export async function deleteCollectionAction(
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const result = await prisma.$transaction(async tx => {
-      const target = await tx.collection.findFirst({
+    const [target, existingUncategorized] = await Promise.all([
+      prisma.collection.findFirst({
         where: { id, userId: user.id },
-        select: { id: true, name: true },
-      });
+        select: {
+          id: true,
+          name: true,
+          _count: { select: { savedLinks: true } },
+        },
+      }),
+      prisma.collection.findFirst({
+        where: {
+          userId: user.id,
+          name: { equals: 'uncategorized', mode: 'insensitive' },
+        },
+        select: { id: true },
+      }),
+    ]);
 
-      if (!target) {
-        throw new Error('NOT_FOUND');
-      }
+    if (!target) {
+      return { success: false, error: 'Collection not found.' };
+    }
 
-      const itemCount = await tx.savedLink.count({
-        where: { collectionId: id, userId: user.id },
-      });
-
-      if (target.name.toLowerCase() === 'uncategorized') {
-        if (itemCount > 0) {
-          throw new Error('UNCATEGORIZED_HAS_ITEMS');
-        }
-        await tx.collection.delete({ where: { id } });
-        return { movedCount: 0 };
-      }
-
-      let movedCount = 0;
+    const itemCount = target._count.savedLinks;
+    if (target.name.toLowerCase() === 'uncategorized') {
       if (itemCount > 0) {
-        let uncategorized = await tx.collection.findFirst({
-          where: {
-            userId: user.id,
-            name: { equals: 'uncategorized', mode: 'insensitive' },
-          },
-          select: { id: true },
-        });
-
-        if (!uncategorized) {
-          uncategorized = await tx.collection.create({
-            data: {
-              userId: user.id,
-              name: 'Uncategorized',
-              description: 'Quick captures and links waiting to be organized.',
-              icon: 'Inbox',
-              color: '#64748B',
-            },
-            select: { id: true },
-          });
-        }
-
-        const moveRes = await tx.savedLink.updateMany({
-          where: { collectionId: id, userId: user.id },
-          data: { collectionId: uncategorized.id },
-        });
-        movedCount = moveRes.count;
-      }
-
-      await tx.collection.delete({ where: { id } });
-      return { movedCount };
-    });
-
-    revalidateAllViews();
-    return { success: true, data: result };
-  } catch (error) {
-    if (error instanceof Error) {
-      if (error.message === 'NOT_FOUND') {
-        return { success: false, error: 'Collection not found.' };
-      }
-      if (error.message === 'UNCATEGORIZED_HAS_ITEMS') {
         return {
           success: false,
           error:
             'Cannot delete Uncategorized while it still contains links. Move those links to another collection first.',
         };
       }
+      await prisma.collection.delete({ where: { id } });
+      revalidateAllViews();
+      return { success: true, data: { movedCount: 0 } };
     }
+
+    if (itemCount === 0) {
+      await prisma.collection.delete({ where: { id } });
+      revalidateAllViews();
+      return { success: true, data: { movedCount: 0 } };
+    }
+
+    const uncategorized =
+      existingUncategorized ??
+      (await prisma.collection.create({
+        data: {
+          userId: user.id,
+          name: 'Uncategorized',
+          description: 'Quick captures and links waiting to be organized.',
+          icon: 'Inbox',
+          color: '#64748B',
+        },
+        select: { id: true },
+      }));
+
+    const [moveRes] = await prisma.$transaction([
+      prisma.savedLink.updateMany({
+        where: { collectionId: id, userId: user.id },
+        data: { collectionId: uncategorized.id },
+      }),
+      prisma.collection.delete({ where: { id } }),
+    ]);
+
+    revalidateAllViews();
+    return { success: true, data: { movedCount: moveRes.count } };
+  } catch (error) {
     console.error('Delete collection error:', error);
     return {
       success: false,

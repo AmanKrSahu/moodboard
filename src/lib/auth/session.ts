@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { getAuth } from '@/lib/auth/auth';
@@ -9,7 +10,7 @@ export interface SessionPayload {
   email: string;
 }
 
-export async function getSession(): Promise<SessionPayload | null> {
+export const getSession = cache(async (): Promise<SessionPayload | null> => {
   const reqHeaders = await headers();
   const session = await getAuth().api.getSession({
     headers: reqHeaders,
@@ -23,12 +24,13 @@ export async function getSession(): Promise<SessionPayload | null> {
     userId: session.user.id,
     email: session.user.email,
   };
-}
+});
 
 /**
  * Retrieves the currently authenticated user via Better Auth's verified session.
+ * Memoized per request with React.cache() to avoid duplicate auth/DB lookups.
  */
-export async function getCurrentUser(): Promise<User | null> {
+export const getCurrentUser = cache(async (): Promise<User | null> => {
   const reqHeaders = await headers();
   const session = await getAuth().api.getSession({
     headers: reqHeaders,
@@ -45,7 +47,7 @@ export async function getCurrentUser(): Promise<User | null> {
     image: session.user.image || DEFAULT_AVATAR_URL,
     createdAt: new Date(session.user.createdAt).toISOString(),
   };
-}
+});
 
 /**
  * Use in Server Components/Pages to require authentication and redirect to /login if absent.

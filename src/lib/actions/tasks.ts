@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { getPrisma } from '@/lib/db/prisma';
+import { getPrisma, isUuid } from '@/lib/db/prisma';
 import { ensureMiscellaneousProject } from '@/lib/db/projects';
 import { requireActionUser } from '@/lib/auth/session';
 import {
@@ -42,29 +42,29 @@ export async function createTaskAction(
     const prisma = getPrisma();
     const { title, description, projectId, linkId, status, priority, dueDate } = parsed.data;
 
-    let resolvedProjectId = projectId ?? null;
-    if (resolvedProjectId) {
-      const project = await prisma.project.findFirst({
-        where: { id: resolvedProjectId, userId: user.id },
-        select: { id: true },
-      });
-      if (!project) {
-        return { success: false, error: 'Selected project was not found.' };
-      }
-    } else {
-      const miscProject = await ensureMiscellaneousProject(prisma, user.id);
-      resolvedProjectId = miscProject.id;
+    const [project, link] = await Promise.all([
+      projectId
+        ? prisma.project.findFirst({
+            where: { id: projectId, userId: user.id },
+            select: { id: true },
+          })
+        : ensureMiscellaneousProject(prisma, user.id),
+      linkId
+        ? prisma.savedLink.findFirst({
+            where: { id: linkId, userId: user.id },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (!project) {
+      return { success: false, error: 'Selected project was not found.' };
+    }
+    if (linkId && !link) {
+      return { success: false, error: 'Selected source link was not found.' };
     }
 
-    if (linkId) {
-      const link = await prisma.savedLink.findFirst({
-        where: { id: linkId, userId: user.id },
-        select: { id: true },
-      });
-      if (!link) {
-        return { success: false, error: 'Selected source link was not found.' };
-      }
-    }
+    const resolvedProjectId = project.id;
 
     const parsedDueDate = dueDate && dueDate.trim() !== '' ? new Date(dueDate) : null;
     const completedAt = status === 'done' ? new Date() : null;
@@ -108,40 +108,38 @@ export async function updateTaskAction(input: UpdateTaskInput): Promise<ActionRe
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const existing = await prisma.task.findFirst({
-      where: { id: parsed.data.id, userId: user.id },
-      select: { id: true, linkId: true, completedAt: true },
-    });
+    const [existing, link, project] = await Promise.all([
+      prisma.task.findFirst({
+        where: { id: parsed.data.id, userId: user.id },
+        select: { id: true, linkId: true, completedAt: true },
+      }),
+      parsed.data.linkId
+        ? prisma.savedLink.findFirst({
+            where: { id: parsed.data.linkId, userId: user.id },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      parsed.data.projectId !== undefined
+        ? parsed.data.projectId
+          ? prisma.project.findFirst({
+              where: { id: parsed.data.projectId, userId: user.id },
+              select: { id: true },
+            })
+          : ensureMiscellaneousProject(prisma, user.id)
+        : Promise.resolve(null),
+    ]);
+
     if (!existing) {
       return { success: false, error: 'Task not found.' };
     }
-
-    if (parsed.data.linkId) {
-      const link = await prisma.savedLink.findFirst({
-        where: { id: parsed.data.linkId, userId: user.id },
-        select: { id: true },
-      });
-      if (!link) {
-        return { success: false, error: 'Selected source link was not found.' };
-      }
+    if (parsed.data.linkId && !link) {
+      return { success: false, error: 'Selected source link was not found.' };
+    }
+    if (parsed.data.projectId !== undefined && !project) {
+      return { success: false, error: 'Selected project was not found.' };
     }
 
-    let resolvedProjectId: string | undefined;
-    if (parsed.data.projectId !== undefined) {
-      if (parsed.data.projectId) {
-        const project = await prisma.project.findFirst({
-          where: { id: parsed.data.projectId, userId: user.id },
-          select: { id: true },
-        });
-        if (!project) {
-          return { success: false, error: 'Selected project was not found.' };
-        }
-        resolvedProjectId = project.id;
-      } else {
-        const miscProject = await ensureMiscellaneousProject(prisma, user.id);
-        resolvedProjectId = miscProject.id;
-      }
-    }
+    const resolvedProjectId = parsed.data.projectId !== undefined ? project?.id : undefined;
 
     const completedAtUpdate =
       parsed.data.status !== undefined
@@ -193,28 +191,33 @@ export async function updateTaskStatusAction(
     return { success: false, error: 'Invalid task status.' };
   }
 
+  if (!isUuid(taskId)) {
+    return { success: false, error: 'Task not found.' };
+  }
+
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const existing = await prisma.task.findFirst({
-      where: { id: taskId, userId: user.id },
-      select: { id: true, linkId: true, completedAt: true },
-    });
+    const rows = await prisma.$queryRaw<Array<{ linkId: string | null }>>`
+      UPDATE tasks
+      SET
+        status = ${parsed.data},
+        completed_at = CASE
+          WHEN ${parsed.data} = 'done' THEN COALESCE(completed_at, NOW())
+          ELSE NULL
+        END,
+        updated_at = NOW()
+      WHERE id = ${taskId}::uuid AND user_id = ${user.id}::uuid
+      RETURNING link_id AS "linkId"
+    `;
 
-    if (!existing) {
+    const updated = rows[0];
+    if (!updated) {
       return { success: false, error: 'Task not found.' };
     }
 
-    await prisma.task.update({
-      where: { id: existing.id },
-      data: {
-        status: parsed.data,
-        completedAt: parsed.data === 'done' ? (existing.completedAt ?? new Date()) : null,
-      },
-    });
-
-    revalidateTaskViews(existing.linkId);
+    revalidateTaskViews(updated.linkId);
     return { success: true };
   } catch (error) {
     console.error('Update task status error:', error);
@@ -226,22 +229,26 @@ export async function updateTaskStatusAction(
 }
 
 export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
+  if (!isUuid(taskId)) {
+    return { success: false, error: 'Task not found.' };
+  }
+
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const existing = await prisma.task.findFirst({
-      where: { id: taskId, userId: user.id },
-      select: { id: true, linkId: true },
-    });
+    const rows = await prisma.$queryRaw<Array<{ linkId: string | null }>>`
+      DELETE FROM tasks
+      WHERE id = ${taskId}::uuid AND user_id = ${user.id}::uuid
+      RETURNING link_id AS "linkId"
+    `;
 
-    if (!existing) {
+    const deleted = rows[0];
+    if (!deleted) {
       return { success: false, error: 'Task not found.' };
     }
 
-    await prisma.task.delete({ where: { id: existing.id } });
-
-    revalidateTaskViews(existing.linkId);
+    revalidateTaskViews(deleted.linkId);
     return { success: true };
   } catch (error) {
     console.error('Delete task error:', error);

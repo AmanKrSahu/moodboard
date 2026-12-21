@@ -109,22 +109,24 @@ export async function updateSourceAction(id: string, input: SourceInput): Promis
     const prisma = getPrisma();
     const { name, sourceType, domains, icon, color } = parsed.data;
 
-    const existing = await prisma.source.findFirst({
-      where: { id, userId: user.id },
-      select: { id: true },
-    });
+    const [existing, duplicate] = await Promise.all([
+      prisma.source.findFirst({
+        where: { id, userId: user.id },
+        select: { id: true },
+      }),
+      prisma.source.findFirst({
+        where: {
+          userId: user.id,
+          id: { not: id },
+          name: { equals: name, mode: 'insensitive' },
+        },
+        select: { id: true },
+      }),
+    ]);
+
     if (!existing) {
       return { success: false, error: 'Source not found.' };
     }
-
-    const duplicate = await prisma.source.findFirst({
-      where: {
-        userId: user.id,
-        id: { not: id },
-        name: { equals: name, mode: 'insensitive' },
-      },
-      select: { id: true },
-    });
     if (duplicate) {
       return {
         success: false,

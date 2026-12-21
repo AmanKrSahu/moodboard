@@ -96,10 +96,20 @@ export async function updateProjectAction(id: string, input: ProjectInput): Prom
     const prisma = getPrisma();
     const { name, description, icon, color, status, dueDate } = parsed.data;
 
-    const existing = await prisma.project.findFirst({
-      where: { id, userId: user.id },
-      select: { id: true, isDefault: true, name: true },
-    });
+    const [existing, duplicate] = await Promise.all([
+      prisma.project.findFirst({
+        where: { id, userId: user.id },
+        select: { id: true, isDefault: true, name: true },
+      }),
+      prisma.project.findFirst({
+        where: {
+          userId: user.id,
+          id: { not: id },
+          name: { equals: name, mode: 'insensitive' },
+        },
+        select: { id: true },
+      }),
+    ]);
     if (!existing) {
       return { success: false, error: 'Project not found.' };
     }
@@ -108,21 +118,11 @@ export async function updateProjectAction(id: string, input: ProjectInput): Prom
       existing.isDefault || existing.name.toLowerCase() === DEFAULT_PROJECT_NAME.toLowerCase();
     const effectiveName = isBuiltIn ? DEFAULT_PROJECT_NAME : name;
 
-    if (!isBuiltIn) {
-      const duplicate = await prisma.project.findFirst({
-        where: {
-          userId: user.id,
-          id: { not: id },
-          name: { equals: effectiveName, mode: 'insensitive' },
-        },
-        select: { id: true },
-      });
-      if (duplicate) {
-        return {
-          success: false,
-          error: 'You already have another project with this name.',
-        };
-      }
+    if (!isBuiltIn && duplicate) {
+      return {
+        success: false,
+        error: 'You already have another project with this name.',
+      };
     }
 
     const parsedDueDate = dueDate && dueDate.trim() !== '' ? new Date(dueDate) : null;
@@ -170,18 +170,13 @@ export async function updateProjectStatusAction(
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const existing = await prisma.project.findFirst({
+    const updated = await prisma.project.updateMany({
       where: { id, userId: user.id },
-      select: { id: true },
-    });
-    if (!existing) {
-      return { success: false, error: 'Project not found.' };
-    }
-
-    await prisma.project.update({
-      where: { id },
       data: { status: parsed.data },
     });
+    if (updated.count === 0) {
+      return { success: false, error: 'Project not found.' };
+    }
 
     revalidateProjectViews(id);
     return { success: true };

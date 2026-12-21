@@ -1,6 +1,7 @@
 import { getPrisma } from '@/lib/db/prisma';
 import { backfillOrphanTasksToProject, ensureMiscellaneousProject } from '@/lib/db/projects';
-import type { Prisma } from '@/generated/prisma/client';
+import { DEFAULT_PROJECT_NAME } from '@/constants/projects.constant';
+import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type {
   Collection,
   CollectionSourceCounts,
@@ -27,25 +28,86 @@ type CollectionWithCount = Prisma.CollectionGetPayload<{
 }>;
 
 type LinkWithRelations = Prisma.SavedLinkGetPayload<{
-  include: {
-    collection: true;
-    source: true;
-    linkTags: { include: { tag: true } };
-    tasks: true;
-  };
+  select: typeof LINK_SELECT;
 }>;
 
 type TaskWithRelations = Prisma.TaskGetPayload<{
-  include: {
-    project: true;
-    link: {
-      include: {
-        collection: true;
-        source: true;
-      };
-    };
-  };
+  select: typeof TASK_SELECT;
 }>;
+
+const LINK_SELECT = {
+  id: true,
+  userId: true,
+  collectionId: true,
+  sourceId: true,
+  url: true,
+  sourceType: true,
+  platform: true,
+  title: true,
+  description: true,
+  thumbnailUrl: true,
+  notes: true,
+  isFavorite: true,
+  isPinned: true,
+  createdAt: true,
+  updatedAt: true,
+  collection: {
+    select: { name: true, color: true, icon: true },
+  },
+  source: {
+    select: { name: true, icon: true, color: true },
+  },
+  linkTags: {
+    select: {
+      tag: {
+        select: { id: true, name: true },
+      },
+    },
+  },
+  tasks: {
+    select: {
+      id: true,
+      title: true,
+      status: true,
+      priority: true,
+      dueDate: true,
+    },
+    orderBy: { createdAt: 'desc' as const },
+  },
+} satisfies Prisma.SavedLinkSelect;
+
+const TASK_SELECT = {
+  id: true,
+  userId: true,
+  projectId: true,
+  linkId: true,
+  title: true,
+  description: true,
+  status: true,
+  priority: true,
+  dueDate: true,
+  completedAt: true,
+  createdAt: true,
+  updatedAt: true,
+  project: {
+    select: { name: true, color: true, icon: true, isDefault: true },
+  },
+  link: {
+    select: {
+      title: true,
+      url: true,
+      platform: true,
+      sourceType: true,
+      sourceId: true,
+      collection: {
+        select: { id: true, name: true, color: true },
+      },
+      source: {
+        select: { name: true },
+      },
+    },
+  },
+} satisfies Prisma.TaskSelect;
 
 function mapSource(row: SourceWithCount): Source {
   return {
@@ -145,27 +207,6 @@ function mapTask(row: TaskWithRelations): Task {
     updatedAt: row.updatedAt.toISOString(),
   };
 }
-
-const LINK_INCLUDE = {
-  collection: true,
-  source: true,
-  linkTags: {
-    include: { tag: true },
-  },
-  tasks: {
-    orderBy: { createdAt: 'desc' as const },
-  },
-} satisfies Prisma.SavedLinkInclude;
-
-const TASK_INCLUDE = {
-  project: true,
-  link: {
-    include: {
-      collection: true,
-      source: true,
-    },
-  },
-} satisfies Prisma.TaskInclude;
 
 export async function getUserSources(userId: string): Promise<Source[]> {
   const prisma = getPrisma();
@@ -272,7 +313,7 @@ export async function getUserLinks(
       ...(options?.sourceType ? { sourceType: options.sourceType } : {}),
       ...(options?.sourceId ? { sourceId: options.sourceId } : {}),
     },
-    include: LINK_INCLUDE,
+    select: LINK_SELECT,
     orderBy: options?.collectionId
       ? [{ isPinned: 'desc' }, { createdAt: 'desc' }]
       : { createdAt: 'desc' },
@@ -285,7 +326,7 @@ export async function getLinkById(userId: string, linkId: string): Promise<Saved
   const prisma = getPrisma();
   const row = await prisma.savedLink.findFirst({
     where: { id: linkId, userId },
-    include: LINK_INCLUDE,
+    select: LINK_SELECT,
   });
 
   return row ? mapLink(row) : null;
@@ -334,22 +375,15 @@ function mapProject(
   };
 }
 
-export async function getUserProjects(userId: string): Promise<Project[]> {
-  const prisma = getPrisma();
-  const defaultProject = await ensureMiscellaneousProject(prisma, userId);
-  await backfillOrphanTasksToProject(prisma, userId, defaultProject.id);
-
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-
-  const [rows, groupedCounts, overdueGrouped] = await Promise.all([
+async function loadProjectsWithCounts(prisma: PrismaClient, userId: string, todayStart: Date) {
+  return Promise.all([
     prisma.project.findMany({
       where: { userId },
       orderBy: { name: 'asc' },
     }),
     prisma.task.groupBy({
       by: ['projectId', 'status'],
-      where: { userId, projectId: { not: null } },
+      where: { userId },
       _count: { _all: true },
     }),
     prisma.task.groupBy({
@@ -363,6 +397,36 @@ export async function getUserProjects(userId: string): Promise<Project[]> {
       _count: { _all: true },
     }),
   ]);
+}
+
+export async function getUserProjects(userId: string): Promise<Project[]> {
+  const prisma = getPrisma();
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  let [rows, groupedCounts, overdueGrouped] = await loadProjectsWithCounts(
+    prisma,
+    userId,
+    todayStart
+  );
+
+  // Only ensure the default project / backfill orphan tasks when actually needed,
+  // avoiding a write query on every read of /projects and /dashboard.
+  const hasDefaultProject = rows.some(
+    row => row.isDefault || row.name.trim().toLowerCase() === DEFAULT_PROJECT_NAME.toLowerCase()
+  );
+  const hasOrphanTasks = groupedCounts.some(entry => entry.projectId === null);
+  if (!hasDefaultProject || hasOrphanTasks) {
+    const defaultProject = await ensureMiscellaneousProject(prisma, userId);
+    if (hasOrphanTasks) {
+      await backfillOrphanTasksToProject(prisma, userId, defaultProject.id);
+    }
+    [rows, groupedCounts, overdueGrouped] = await loadProjectsWithCounts(
+      prisma,
+      userId,
+      todayStart
+    );
+  }
 
   const countsMap = new Map<string, ProjectTaskCounts>();
   for (const entry of groupedCounts) {
@@ -453,7 +517,7 @@ export async function getUserTasks(userId: string): Promise<Task[]> {
   const prisma = getPrisma();
   let rows = await prisma.task.findMany({
     where: { userId },
-    include: TASK_INCLUDE,
+    select: TASK_SELECT,
     orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
   });
 
@@ -462,7 +526,7 @@ export async function getUserTasks(userId: string): Promise<Task[]> {
     await backfillOrphanTasksToProject(prisma, userId, defaultProject.id);
     rows = await prisma.task.findMany({
       where: { userId },
-      include: TASK_INCLUDE,
+      select: TASK_SELECT,
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
     });
   }
@@ -491,7 +555,7 @@ export async function getTasksByLinkId(userId: string, linkId: string): Promise<
   const prisma = getPrisma();
   const rows = await prisma.task.findMany({
     where: { userId, linkId },
-    include: TASK_INCLUDE,
+    select: TASK_SELECT,
     orderBy: { createdAt: 'desc' },
   });
 
@@ -512,73 +576,77 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
     999
   );
 
+  // Collapsed from 20 queries (including an unconditional write) into 10 parallel read-only queries.
   const [
-    totalLinks,
-    favoriteLinks,
-    pinnedLinks,
-    unannotatedLinks,
-    totalCollections,
-    pendingTasks,
-    overdueTasks,
-    dueSoonTasks,
-    completedTasks,
+    linkStatsRows,
+    taskStatsRows,
     recentlySavedRows,
     openTaskRows,
-    categoryGrouped,
     collections,
     projects,
     sources,
   ] = await Promise.all([
-    prisma.savedLink.count({ where: { userId } }),
-    prisma.savedLink.count({ where: { userId, isFavorite: true } }),
-    prisma.savedLink.count({ where: { userId, isPinned: true } }),
-    prisma.savedLink.count({
-      where: { userId, OR: [{ notes: null }, { notes: '' }] },
-    }),
-    prisma.collection.count({ where: { userId } }),
-    prisma.task.count({
-      where: { userId, status: { in: ['todo', 'in_progress'] } },
-    }),
-    prisma.task.count({
-      where: { userId, status: { in: ['todo', 'in_progress'] }, dueDate: { lt: todayStart } },
-    }),
-    prisma.task.count({
-      where: {
-        userId,
-        status: { in: ['todo', 'in_progress'] },
-        dueDate: { gte: todayStart, lte: nextWeekEnd },
-      },
-    }),
-    prisma.task.count({ where: { userId, status: 'done' } }),
+    prisma.$queryRaw<
+      Array<{ total: number; favorite: number; pinned: number; unannotated: number }>
+    >`
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE is_favorite)::int AS favorite,
+        COUNT(*) FILTER (WHERE is_pinned)::int AS pinned,
+        COUNT(*) FILTER (WHERE notes IS NULL OR notes = '')::int AS unannotated
+      FROM saved_links
+      WHERE user_id = ${userId}::uuid
+    `,
+    prisma.$queryRaw<
+      Array<{ pending: number; overdue: number; dueSoon: number; completed: number }>
+    >`
+      SELECT
+        COUNT(*) FILTER (WHERE status IN ('todo', 'in_progress'))::int AS pending,
+        COUNT(*) FILTER (WHERE status IN ('todo', 'in_progress') AND due_date < ${todayStart})::int AS overdue,
+        COUNT(*) FILTER (WHERE status IN ('todo', 'in_progress') AND due_date >= ${todayStart} AND due_date <= ${nextWeekEnd})::int AS "dueSoon",
+        COUNT(*) FILTER (WHERE status = 'done')::int AS completed
+      FROM tasks
+      WHERE user_id = ${userId}::uuid
+    `,
     prisma.savedLink.findMany({
       where: { userId },
-      include: LINK_INCLUDE,
+      select: LINK_SELECT,
       orderBy: { createdAt: 'desc' },
-      take: 6,
+      take: 4,
     }),
     prisma.task.findMany({
       where: {
         userId,
         status: { in: ['todo', 'in_progress'] },
       },
-      include: TASK_INCLUDE,
+      select: TASK_SELECT,
       orderBy: { createdAt: 'desc' },
       take: 15,
-    }),
-    prisma.savedLink.groupBy({
-      by: ['sourceType'],
-      where: { userId },
-      _count: { _all: true },
     }),
     getUserCollections(userId),
     getUserProjects(userId),
     getUserSources(userId),
   ]);
 
+  const linkStats = linkStatsRows[0] ?? { total: 0, favorite: 0, pinned: 0, unannotated: 0 };
+  const taskStats = taskStatsRows[0] ?? { pending: 0, overdue: 0, dueSoon: 0, completed: 0 };
+
   const categoryCounts: CollectionSourceCounts = { video: 0, post: 0, reading: 0 };
-  for (const row of categoryGrouped) {
-    categoryCounts[row.sourceType] = row._count._all;
+  for (const col of collections) {
+    categoryCounts.video += col.sourceCounts.video;
+    categoryCounts.post += col.sourceCounts.post;
+    categoryCounts.reading += col.sourceCounts.reading;
   }
+
+  const totalLinks = linkStats.total;
+  const favoriteLinks = linkStats.favorite;
+  const pinnedLinks = linkStats.pinned;
+  const unannotatedLinks = linkStats.unannotated;
+  const totalCollections = collections.length;
+  const pendingTasks = taskStats.pending;
+  const overdueTasks = taskStats.overdue;
+  const dueSoonTasks = taskStats.dueSoon;
+  const completedTasks = taskStats.completed;
 
   const topSources = sources
     .filter(src => src.linkCount > 0)
@@ -605,7 +673,7 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
       }
       return 0;
     })
-    .slice(0, 6);
+    .slice(0, 4);
 
   const activeProjects = projects.filter(p => p.status === 'active').length;
   const onHoldProjects = projects.filter(p => p.status === 'on_hold').length;

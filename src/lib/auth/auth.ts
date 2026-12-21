@@ -1,6 +1,7 @@
 import { betterAuth } from 'better-auth';
 import { nextCookies } from 'better-auth/next-js';
 import { prismaAdapter } from '@better-auth/prisma-adapter';
+import type { PrismaClient } from '@/generated/prisma/client';
 import { getPrisma } from '@/lib/db/prisma';
 import { DEFAULT_AVATAR_URL } from '@/constants/navigation.constant';
 import {
@@ -81,10 +82,13 @@ function createBetterAuthInstance() {
 
 type BetterAuthInstance = ReturnType<typeof createBetterAuthInstance>;
 let cachedAuth: BetterAuthInstance | null = null;
+let cachedAuthPrisma: PrismaClient | null = null;
 
 export function getAuth(): BetterAuthInstance {
-  if (!cachedAuth) {
+  const prisma = getPrisma();
+  if (!cachedAuth || cachedAuthPrisma !== prisma) {
     cachedAuth = createBetterAuthInstance();
+    cachedAuthPrisma = prisma;
   }
   return cachedAuth;
 }
