@@ -1,8 +1,8 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import type { Prisma } from '@/generated/prisma/client';
-import { getPrisma, getPrismaErrorCode } from '@/lib/db/prisma';
+import type { Prisma, PrismaClient } from '@/generated/prisma/client';
+import { getPrisma, getPrismaErrorCode, isUuid } from '@/lib/db/prisma';
 import { requireActionUser } from '@/lib/auth/session';
 import {
   createLinkSchema,
@@ -31,39 +31,67 @@ function revalidateLinkViews(linkId?: string, collectionIds?: string[]) {
   }
 }
 
-async function syncLinkTags(
-  tx: Prisma.TransactionClient,
-  userId: string,
-  linkId: string,
-  rawTags: string[]
-) {
-  const normalizedTags = Array.from(
+function normalizeTagNames(rawTags: string[]): string[] {
+  return Array.from(
     new Set(rawTags.map(t => t.trim().toLowerCase()).filter(t => t.length > 0 && t.length <= 32))
   ).slice(0, 15);
+}
 
-  await tx.linkTag.deleteMany({ where: { linkId } });
-
-  for (const tagName of normalizedTags) {
-    let tag = await tx.tag.findFirst({
-      where: {
-        userId,
-        name: { equals: tagName, mode: 'insensitive' },
-      },
-      select: { id: true },
-    });
-
-    if (!tag) {
-      tag = await tx.tag.create({
-        data: { userId, name: tagName },
-        select: { id: true },
-      });
-    }
-
-    await tx.linkTag.createMany({
-      data: [{ linkId, tagId: tag.id }],
-      skipDuplicates: true,
-    });
+async function findMatchingTags(
+  prisma: PrismaClient,
+  userId: string,
+  normalizedTags: string[]
+): Promise<Array<{ id: string; name: string }>> {
+  if (normalizedTags.length === 0) {
+    return [];
   }
+  return prisma.tag.findMany({
+    where: {
+      userId,
+      name: { in: normalizedTags, mode: 'insensitive' },
+    },
+    select: { id: true, name: true },
+  });
+}
+
+async function resolveTagIds(
+  prisma: PrismaClient,
+  userId: string,
+  normalizedTags: string[],
+  existingTags: Array<{ id: string; name: string }>
+): Promise<string[]> {
+  if (normalizedTags.length === 0) {
+    return [];
+  }
+
+  const existingByName = new Map<string, string>();
+  for (const tag of existingTags) {
+    const key = tag.name.trim().toLowerCase();
+    if (!existingByName.has(key)) {
+      existingByName.set(key, tag.id);
+    }
+  }
+
+  const missingNames = normalizedTags.filter(name => !existingByName.has(name));
+  const createdIds =
+    missingNames.length > 0
+      ? (
+          await prisma.tag.createManyAndReturn({
+            data: missingNames.map(name => ({ userId, name })),
+            select: { id: true },
+          })
+        ).map(tag => tag.id)
+      : [];
+
+  const resolvedIds = new Set<string>();
+  for (const name of normalizedTags) {
+    const id = existingByName.get(name);
+    if (id) resolvedIds.add(id);
+  }
+  for (const id of createdIds) {
+    resolvedIds.add(id);
+  }
+  return Array.from(resolvedIds);
 }
 
 export async function createLinkAction(
@@ -87,66 +115,77 @@ export async function createLinkAction(
     return { success: false, error: thumbCheck.error };
   }
 
+  const sourceId = parsed.data.sourceId ?? null;
+  if (!isUuid(parsed.data.collectionId)) {
+    return { success: false, error: 'Selected collection was not found.' };
+  }
+  if (sourceId && !isUuid(sourceId)) {
+    return { success: false, error: 'Selected source was not found.' };
+  }
+
+  const normalizedTags = parsed.data.tags ? normalizeTagNames(parsed.data.tags) : [];
+
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const createdId = await prisma.$transaction(async tx => {
-      const col = await tx.collection.findFirst({
+    // Run independent validation reads and tag lookup in parallel (1 RTT)
+    // without opening an interactive transaction (avoids P2028 on cold Neon WS connections).
+    const [col, src, existingTags] = await Promise.all([
+      prisma.collection.findFirst({
         where: { id: parsed.data.collectionId, userId: user.id },
         select: { id: true },
-      });
-      if (!col) {
-        throw new Error('COLLECTION_NOT_FOUND');
-      }
+      }),
+      sourceId
+        ? prisma.source.findFirst({
+            where: { id: sourceId, userId: user.id },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      findMatchingTags(prisma, user.id, normalizedTags),
+    ]);
 
-      const sourceId = parsed.data.sourceId ?? null;
-      if (sourceId) {
-        const src = await tx.source.findFirst({
-          where: { id: sourceId, userId: user.id },
-          select: { id: true },
-        });
-        if (!src) {
-          throw new Error('SOURCE_NOT_FOUND');
-        }
-      }
+    if (!col) {
+      return { success: false, error: 'Selected collection was not found.' };
+    }
+    if (sourceId && !src) {
+      return { success: false, error: 'Selected source was not found.' };
+    }
 
-      const link = await tx.savedLink.create({
-        data: {
-          userId: user.id,
-          collectionId: parsed.data.collectionId,
-          sourceId,
-          url: normalized.normalizedUrl,
-          sourceType: parsed.data.sourceType ?? normalized.sourceType,
-          platform: normalized.platform,
-          title: parsed.data.title || null,
-          description: parsed.data.description || null,
-          thumbnailUrl: thumbCheck.url,
-          notes: parsed.data.notes || null,
-          isFavorite: Boolean(parsed.data.isFavorite),
-          isPinned: Boolean(parsed.data.isPinned),
-        },
-        select: { id: true },
-      });
+    const tagIds = await resolveTagIds(prisma, user.id, normalizedTags, existingTags);
 
-      if (parsed.data.tags && parsed.data.tags.length > 0) {
-        await syncLinkTags(tx, user.id, link.id, parsed.data.tags);
-      }
-
-      return link.id;
+    // Atomic single-statement write with nested linkTags creation (no interactive tx).
+    const created = await prisma.savedLink.create({
+      data: {
+        userId: user.id,
+        collectionId: parsed.data.collectionId,
+        sourceId,
+        url: normalized.normalizedUrl,
+        sourceType: parsed.data.sourceType ?? normalized.sourceType,
+        platform: normalized.platform,
+        title: parsed.data.title || null,
+        description: parsed.data.description || null,
+        thumbnailUrl: thumbCheck.url,
+        notes: parsed.data.notes || null,
+        isFavorite: Boolean(parsed.data.isFavorite),
+        isPinned: Boolean(parsed.data.isPinned),
+        ...(tagIds.length > 0
+          ? {
+              linkTags: {
+                createMany: {
+                  data: tagIds.map(tagId => ({ tagId })),
+                  skipDuplicates: true,
+                },
+              },
+            }
+          : {}),
+      },
+      select: { id: true },
     });
 
-    revalidateLinkViews(createdId, [parsed.data.collectionId]);
-    return { success: true, data: { id: createdId } };
+    revalidateLinkViews(created.id, [parsed.data.collectionId]);
+    return { success: true, data: { id: created.id } };
   } catch (error) {
-    if (error instanceof Error) {
-      if (error.message === 'COLLECTION_NOT_FOUND') {
-        return { success: false, error: 'Selected collection was not found.' };
-      }
-      if (error.message === 'SOURCE_NOT_FOUND') {
-        return { success: false, error: 'Selected source was not found.' };
-      }
-    }
     const code = getPrismaErrorCode(error);
     if (code === 'P2002' || code === '23505') {
       return {
@@ -210,81 +249,108 @@ export async function updateLinkAction(input: UpdateLinkInput): Promise<ActionRe
     safeThumbnail = thumbCheck.url;
   }
 
+  if (!isUuid(id)) {
+    return { success: false, error: 'Saved link not found.' };
+  }
+  if (collectionId !== undefined && !isUuid(collectionId)) {
+    return { success: false, error: 'Selected collection was not found.' };
+  }
+  if (sourceId && !isUuid(sourceId)) {
+    return { success: false, error: 'Selected source was not found.' };
+  }
+
+  const normalizedTags = tags !== undefined ? normalizeTagNames(tags) : [];
+
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const touchedCollectionIds = await prisma.$transaction(async tx => {
-      const existing = await tx.savedLink.findFirst({
+    // Run independent ownership checks and existing tag lookup in parallel (1 RTT).
+    const [existing, col, src, existingTags] = await Promise.all([
+      prisma.savedLink.findFirst({
         where: { id, userId: user.id },
         select: { id: true, collectionId: true },
-      });
-      if (!existing) {
-        throw new Error('LINK_NOT_FOUND');
-      }
+      }),
+      collectionId !== undefined
+        ? prisma.collection.findFirst({
+            where: { id: collectionId, userId: user.id },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      sourceId
+        ? prisma.source.findFirst({
+            where: { id: sourceId, userId: user.id },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      tags !== undefined ? findMatchingTags(prisma, user.id, normalizedTags) : Promise.resolve([]),
+    ]);
 
-      if (collectionId !== undefined) {
-        const col = await tx.collection.findFirst({
-          where: { id: collectionId, userId: user.id },
-          select: { id: true },
-        });
-        if (!col) {
-          throw new Error('COLLECTION_NOT_FOUND');
-        }
-      }
+    if (!existing) {
+      return { success: false, error: 'Saved link not found.' };
+    }
+    if (collectionId !== undefined && !col) {
+      return { success: false, error: 'Selected collection was not found.' };
+    }
+    if (sourceId && !src) {
+      return { success: false, error: 'Selected source was not found.' };
+    }
 
-      if (sourceId) {
-        const src = await tx.source.findFirst({
-          where: { id: sourceId, userId: user.id },
-          select: { id: true },
-        });
-        if (!src) {
-          throw new Error('SOURCE_NOT_FOUND');
-        }
-      }
+    const collectionChanged = collectionId !== undefined && collectionId !== existing.collectionId;
+    const nextPinned = isPinned !== undefined ? isPinned : collectionChanged ? false : undefined;
 
-      const collectionChanged =
-        collectionId !== undefined && collectionId !== existing.collectionId;
-      const nextPinned = isPinned !== undefined ? isPinned : collectionChanged ? false : undefined;
+    const updateData: Prisma.SavedLinkUncheckedUpdateInput = {
+      ...(normalizedUrl !== undefined ? { url: normalizedUrl } : {}),
+      ...(detectedPlatform !== undefined ? { platform: detectedPlatform } : {}),
+      ...(detectedSourceType !== undefined ? { sourceType: detectedSourceType } : {}),
+      ...(sourceId !== undefined ? { sourceId } : {}),
+      ...(collectionId !== undefined ? { collectionId } : {}),
+      ...(title !== undefined ? { title: title || null } : {}),
+      ...(description !== undefined ? { description: description || null } : {}),
+      ...(safeThumbnail !== undefined ? { thumbnailUrl: safeThumbnail } : {}),
+      ...(notes !== undefined ? { notes: notes || null } : {}),
+      ...(isFavorite !== undefined ? { isFavorite } : {}),
+      ...(nextPinned !== undefined ? { isPinned: nextPinned } : {}),
+    };
 
-      await tx.savedLink.update({
+    if (tags === undefined) {
+      await prisma.savedLink.update({
         where: { id },
-        data: {
-          ...(normalizedUrl !== undefined ? { url: normalizedUrl } : {}),
-          ...(detectedPlatform !== undefined ? { platform: detectedPlatform } : {}),
-          ...(detectedSourceType !== undefined ? { sourceType: detectedSourceType } : {}),
-          ...(sourceId !== undefined ? { sourceId } : {}),
-          ...(collectionId !== undefined ? { collectionId } : {}),
-          ...(title !== undefined ? { title: title || null } : {}),
-          ...(description !== undefined ? { description: description || null } : {}),
-          ...(safeThumbnail !== undefined ? { thumbnailUrl: safeThumbnail } : {}),
-          ...(notes !== undefined ? { notes: notes || null } : {}),
-          ...(isFavorite !== undefined ? { isFavorite } : {}),
-          ...(nextPinned !== undefined ? { isPinned: nextPinned } : {}),
-        },
+        data: updateData,
       });
-
-      if (tags !== undefined) {
-        await syncLinkTags(tx, user.id, id, tags);
+    } else {
+      const tagIds = await resolveTagIds(prisma, user.id, normalizedTags, existingTags);
+      if (tagIds.length === 0) {
+        await prisma.$transaction([
+          prisma.savedLink.update({
+            where: { id },
+            data: updateData,
+          }),
+          prisma.linkTag.deleteMany({
+            where: { linkId: id },
+          }),
+        ]);
+      } else {
+        await prisma.$transaction([
+          prisma.savedLink.update({
+            where: { id },
+            data: updateData,
+          }),
+          prisma.linkTag.deleteMany({
+            where: { linkId: id, tagId: { notIn: tagIds } },
+          }),
+          prisma.linkTag.createMany({
+            data: tagIds.map(tagId => ({ linkId: id, tagId })),
+            skipDuplicates: true,
+          }),
+        ]);
       }
+    }
 
-      return [existing.collectionId, ...(collectionId ? [collectionId] : [])];
-    });
-
+    const touchedCollectionIds = [existing.collectionId, ...(collectionId ? [collectionId] : [])];
     revalidateLinkViews(id, touchedCollectionIds);
     return { success: true };
   } catch (error) {
-    if (error instanceof Error) {
-      if (error.message === 'LINK_NOT_FOUND') {
-        return { success: false, error: 'Saved link not found.' };
-      }
-      if (error.message === 'COLLECTION_NOT_FOUND') {
-        return { success: false, error: 'Selected collection was not found.' };
-      }
-      if (error.message === 'SOURCE_NOT_FOUND') {
-        return { success: false, error: 'Selected source was not found.' };
-      }
-    }
     const code = getPrismaErrorCode(error);
     if (code === 'P2002' || code === '23505') {
       return {
@@ -310,6 +376,10 @@ export async function updateLinkNotesAction(input: {
       success: false,
       error: parsed.error.issues[0]?.message ?? 'Invalid notes content.',
     };
+  }
+
+  if (!isUuid(parsed.data.id)) {
+    return { success: false, error: 'Saved link not found.' };
   }
 
   try {
@@ -340,22 +410,31 @@ export async function moveLinkCollectionAction(
   linkId: string,
   collectionId: string
 ): Promise<ActionResult> {
+  if (!isUuid(linkId)) {
+    return { success: false, error: 'Saved link not found.' };
+  }
+  if (!isUuid(collectionId)) {
+    return { success: false, error: 'Target collection not found.' };
+  }
+
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const existing = await prisma.savedLink.findFirst({
-      where: { id: linkId, userId: user.id },
-      select: { id: true, collectionId: true },
-    });
+    const [existing, col] = await Promise.all([
+      prisma.savedLink.findFirst({
+        where: { id: linkId, userId: user.id },
+        select: { id: true, collectionId: true },
+      }),
+      prisma.collection.findFirst({
+        where: { id: collectionId, userId: user.id },
+        select: { id: true },
+      }),
+    ]);
+
     if (!existing) {
       return { success: false, error: 'Saved link not found.' };
     }
-
-    const col = await prisma.collection.findFirst({
-      where: { id: collectionId, userId: user.id },
-      select: { id: true },
-    });
     if (!col) {
       return { success: false, error: 'Target collection not found.' };
     }
@@ -383,24 +462,25 @@ export async function moveLinkCollectionAction(
 export async function toggleFavoriteLinkAction(
   linkId: string
 ): Promise<ActionResult<{ isFavorite: boolean }>> {
+  if (!isUuid(linkId)) {
+    return { success: false, error: 'Saved link not found.' };
+  }
+
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const existing = await prisma.savedLink.findFirst({
-      where: { id: linkId, userId: user.id },
-      select: { id: true, isFavorite: true },
-    });
+    const rows = await prisma.$queryRaw<Array<{ isFavorite: boolean; collectionId: string }>>`
+      UPDATE saved_links
+      SET is_favorite = NOT is_favorite, updated_at = NOW()
+      WHERE id = ${linkId}::uuid AND user_id = ${user.id}::uuid
+      RETURNING is_favorite AS "isFavorite", collection_id AS "collectionId"
+    `;
 
-    if (!existing) {
+    const updated = rows[0];
+    if (!updated) {
       return { success: false, error: 'Saved link not found.' };
     }
-
-    const updated = await prisma.savedLink.update({
-      where: { id: existing.id },
-      data: { isFavorite: !existing.isFavorite },
-      select: { isFavorite: true, collectionId: true },
-    });
 
     revalidateLinkViews(linkId, [updated.collectionId]);
     return {
@@ -419,24 +499,25 @@ export async function toggleFavoriteLinkAction(
 export async function togglePinLinkAction(
   linkId: string
 ): Promise<ActionResult<{ isPinned: boolean }>> {
+  if (!isUuid(linkId)) {
+    return { success: false, error: 'Saved link not found.' };
+  }
+
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const existing = await prisma.savedLink.findFirst({
-      where: { id: linkId, userId: user.id },
-      select: { id: true, isPinned: true, collectionId: true },
-    });
+    const rows = await prisma.$queryRaw<Array<{ isPinned: boolean; collectionId: string }>>`
+      UPDATE saved_links
+      SET is_pinned = NOT is_pinned, updated_at = NOW()
+      WHERE id = ${linkId}::uuid AND user_id = ${user.id}::uuid
+      RETURNING is_pinned AS "isPinned", collection_id AS "collectionId"
+    `;
 
-    if (!existing) {
+    const updated = rows[0];
+    if (!updated) {
       return { success: false, error: 'Saved link not found.' };
     }
-
-    const updated = await prisma.savedLink.update({
-      where: { id: existing.id },
-      data: { isPinned: !existing.isPinned },
-      select: { isPinned: true, collectionId: true },
-    });
 
     revalidateLinkViews(linkId, [updated.collectionId]);
     return {
@@ -453,32 +534,31 @@ export async function togglePinLinkAction(
 }
 
 export async function deleteLinkAction(linkId: string): Promise<ActionResult> {
+  if (!isUuid(linkId)) {
+    return { success: false, error: 'Saved link not found.' };
+  }
+
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    await prisma.$transaction(async tx => {
-      const deleted = await tx.savedLink.deleteMany({
-        where: { id: linkId, userId: user.id },
-      });
-      if (deleted.count === 0) {
-        throw new Error('LINK_NOT_FOUND');
-      }
+    const deleted = await prisma.savedLink.deleteMany({
+      where: { id: linkId, userId: user.id },
+    });
+    if (deleted.count === 0) {
+      return { success: false, error: 'Saved link not found.' };
+    }
 
-      await tx.tag.deleteMany({
-        where: {
-          userId: user.id,
-          linkTags: { none: {} },
-        },
-      });
+    await prisma.tag.deleteMany({
+      where: {
+        userId: user.id,
+        linkTags: { none: {} },
+      },
     });
 
     revalidateLinkViews();
     return { success: true };
   } catch (error) {
-    if (error instanceof Error && error.message === 'LINK_NOT_FOUND') {
-      return { success: false, error: 'Saved link not found.' };
-    }
     console.error('Delete link error:', error);
     return {
       success: false,

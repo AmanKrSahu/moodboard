@@ -23,7 +23,7 @@ export const createLinkSchema = z.object({
   title: z
     .string()
     .trim()
-    .max(120, 'Title must be 120 characters or fewer.')
+    .max(250, 'Title must be 250 characters or fewer.')
     .optional()
     .or(z.literal('')),
   description: z
@@ -63,6 +63,9 @@ export const createLinkSchema = z.object({
 
 export const updateLinkSchema = createLinkSchema.partial().extend({
   id: z.string().uuid(),
+  tags: z.array(z.string().trim().min(1).max(32)).max(15, 'You can add up to 15 tags.').optional(),
+  isFavorite: z.boolean().optional(),
+  isPinned: z.boolean().optional(),
 });
 
 export const updateLinkNotesSchema = z.object({

@@ -19,6 +19,44 @@ const CURRENT_SCHEMA_SIGNATURE = [
   Object.keys(Prisma.TaskScalarFieldEnum).join(','),
 ].join('|');
 
+const POOL_CONFIG = {
+  max: 10,
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 15_000,
+} as const;
+
+const TRANSACTION_OPTIONS = {
+  maxWait: 10_000,
+  timeout: 15_000,
+} as const;
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string): boolean {
+  return UUID_REGEX.test(value);
+}
+
+function createPrismaClient(): PrismaClient {
+  const adapter = new PrismaNeon(
+    {
+      connectionString: getDatabaseUrl(),
+      ...POOL_CONFIG,
+    },
+    {
+      onPoolError: err => {
+        console.error('Neon pool error:', err.message);
+      },
+      onConnectionError: err => {
+        console.error('Neon connection error:', err.message);
+      },
+    }
+  );
+  return new PrismaClient({
+    adapter,
+    transactionOptions: TRANSACTION_OPTIONS,
+  });
+}
+
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
   prismaSchemaSignature: string | undefined;
@@ -39,16 +77,14 @@ export function getPrisma(): PrismaClient {
       if (globalForPrisma.prisma) {
         void globalForPrisma.prisma.$disconnect().catch(() => {});
       }
-      const adapter = new PrismaNeon({ connectionString: getDatabaseUrl() });
-      globalForPrisma.prisma = new PrismaClient({ adapter });
+      globalForPrisma.prisma = createPrismaClient();
       globalForPrisma.prismaSchemaSignature = CURRENT_SCHEMA_SIGNATURE;
     }
     return globalForPrisma.prisma;
   }
 
   if (!prodPrisma) {
-    const adapter = new PrismaNeon({ connectionString: getDatabaseUrl() });
-    prodPrisma = new PrismaClient({ adapter });
+    prodPrisma = createPrismaClient();
   }
   return prodPrisma;
 }
