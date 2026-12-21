@@ -9,6 +9,7 @@ import {
   BarChart3,
   Bookmark,
   CalendarDays,
+  ChevronDown,
   CircleCheck,
   CircleFadingPlus,
   FolderBookmark,
@@ -33,12 +34,47 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/page-header';
 import { SOURCE_TYPE_OPTIONS } from '@/constants/sources.constant';
 import { CollectionIcon } from '@/components/collections/collection-icon';
 import { LinkThumbnail } from '@/components/links/link-thumbnail';
+
+const MAX_DASHBOARD_ITEMS = 4;
+
+function OverflowFooterLink({
+  remaining,
+  label,
+  href,
+}: {
+  remaining: number;
+  label: string;
+  href: string;
+}) {
+  if (remaining <= 0) return null;
+  return (
+    <div className="mt-auto pt-2">
+      <Link
+        href={href}
+        className="inline-flex h-5 items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground tabular-nums"
+      >
+        <span>
+          +{remaining} more {label}
+        </span>
+        <ArrowRight className="h-3 w-3" />
+      </Link>
+    </div>
+  );
+}
 
 function SectionEmptyPlaceholder({
   icon: Icon,
@@ -66,7 +102,7 @@ function CompactLinkRow({ link }: { link: SavedLink }) {
   const title = getLinkDisplayTitle(link.title, link.url);
   const platformName = link.sourceName?.trim() || getPlatformLabel(link.platform, link.url);
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-2.5 transition-colors hover:border-foreground/25">
+    <div className="flex h-[70px] items-center justify-between gap-3 rounded-lg border border-border bg-background px-2.5 transition-colors hover:border-foreground/25">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <Link href={`/library/${link.id}`} className="shrink-0">
           <LinkThumbnail
@@ -90,24 +126,24 @@ function CompactLinkRow({ link }: { link: SavedLink }) {
           >
             {title}
           </Link>
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
+          <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] text-muted-foreground">
+            <span className="inline-flex min-w-0 items-center gap-1">
               <span
-                className="h-2 w-2 rounded-full"
+                className="h-2 w-2 shrink-0 rounded-full"
                 style={{ backgroundColor: link.collectionColor }}
               />
-              {link.collectionName}
+              <span className="truncate">{link.collectionName}</span>
             </span>
-            <span>· {platformName}</span>
+            <span className="shrink-0">· {platformName}</span>
             {!link.notes?.trim() && (
-              <span className="text-amber-600 dark:text-amber-400">· Needs notes</span>
+              <span className="shrink-0 text-amber-600 dark:text-amber-400">· Needs notes</span>
             )}
             {link.tasks.length > 0 && (
-              <span className="tabular-nums">
+              <span className="shrink-0 tabular-nums">
                 · {link.tasks.length} {link.tasks.length === 1 ? 'task' : 'tasks'}
               </span>
             )}
-            <span className="tabular-nums">
+            <span className="shrink-0 tabular-nums">
               · {formatDistanceToNow(new Date(link.createdAt), { addSuffix: true })}
             </span>
           </div>
@@ -144,32 +180,32 @@ function CompactTaskRow({
   const { openEditTask } = useVaultActions();
 
   return (
-    <div className="flex items-start justify-between gap-3 rounded-lg border border-border bg-background p-2.5">
-      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+    <div className="flex h-[70px] items-center justify-between gap-3 rounded-lg border border-border bg-background px-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {task.status !== 'done' && onComplete ? (
           <button
             type="button"
             onClick={() => onComplete(task.id)}
             aria-label={`Mark "${task.title}" done`}
-            className="mt-0.5 shrink-0 text-muted-foreground hover:text-emerald-600 cursor-pointer"
+            className="shrink-0 cursor-pointer text-muted-foreground hover:text-emerald-600"
           >
             <Timer className="h-4 w-4" />
           </button>
         ) : (
-          <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <CircleCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
         )}
         <div className="min-w-0 flex-1">
           <button
             type="button"
             onClick={() => openEditTask(task)}
             className={cn(
-              'block w-full truncate text-left text-sm font-medium hover:opacity-75 cursor-pointer',
+              'block w-full cursor-pointer truncate text-left text-sm font-medium hover:opacity-75',
               task.status === 'done' && 'line-through text-muted-foreground'
             )}
           >
             {task.title}
           </button>
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="mt-1 flex items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] text-muted-foreground">
             <Badge
               variant={
                 task.priority === 'high'
@@ -178,14 +214,14 @@ function CompactTaskRow({
                     ? 'warning'
                     : 'secondary'
               }
-              className="text-[10px] px-1.5 py-0 capitalize"
+              className="shrink-0 px-1.5 py-0 text-[10px] capitalize"
             >
               {task.priority}
             </Badge>
             {task.projectId && task.projectName && !task.projectIsDefault && (
               <Link
                 href={`/projects/${task.projectId}`}
-                className="inline-flex max-w-35 items-center gap-1 text-muted-foreground hover:text-foreground"
+                className="inline-flex max-w-35 min-w-0 items-center gap-1 text-muted-foreground hover:text-foreground"
               >
                 <span
                   className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -197,7 +233,7 @@ function CompactTaskRow({
             {task.dueDate && (
               <span
                 className={cn(
-                  'inline-flex items-center gap-1 tabular-nums',
+                  'inline-flex shrink-0 items-center gap-1 tabular-nums',
                   task.status !== 'done' &&
                     isBefore(new Date(task.dueDate), startOfDay(new Date())) &&
                     'font-medium text-destructive'
@@ -210,7 +246,7 @@ function CompactTaskRow({
             {task.linkId && task.linkUrl && (
               <Link
                 href={`/library/${task.linkId}`}
-                className="truncate max-w-50 text-foreground underline-offset-4 hover:underline"
+                className="min-w-0 truncate text-foreground underline-offset-4 hover:underline"
               >
                 {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
               </Link>
@@ -238,8 +274,8 @@ function CompactProjectRow({
       className={cn(
         'flex items-center justify-between gap-3 transition-colors',
         variant === 'card'
-          ? 'rounded-lg border border-border bg-background px-3 py-2.5 hover:border-foreground/25'
-          : '-mx-1.5 rounded-lg px-2 py-2 hover:bg-muted/45'
+          ? 'h-14 rounded-lg border border-border bg-background px-3 hover:border-foreground/25'
+          : '-mx-1.5 h-14 rounded-lg px-2 hover:bg-muted/45'
       )}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -265,16 +301,18 @@ function CompactProjectRow({
               </Badge>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground tabular-nums">
-            <span>
+          <div className="flex items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
+            <span className="shrink-0">
               {total === 0 ? 'No tasks' : `${done}/${total} ${total === 1 ? 'task' : 'tasks'}`}
             </span>
             {overdue > 0 ? (
-              <span className="font-medium text-destructive">· {overdue} overdue</span>
+              <span className="shrink-0 font-medium text-destructive">· {overdue} overdue</span>
             ) : inProgress > 0 ? (
-              <span>· {inProgress} active</span>
+              <span className="shrink-0">· {inProgress} active</span>
             ) : null}
-            {project.dueDate && <span>· {format(new Date(project.dueDate), 'MMM d')}</span>}
+            {project.dueDate && (
+              <span className="truncate">· {format(new Date(project.dueDate), 'MMM d')}</span>
+            )}
           </div>
         </div>
       </div>
@@ -291,6 +329,78 @@ function CompactProjectRow({
         </span>
       </div>
     </Link>
+  );
+}
+
+function DashboardCreateMenu({
+  onAddLink,
+  onNewCollection,
+  onNewProject,
+  onNewTask,
+  compact = false,
+}: {
+  onAddLink: () => void;
+  onNewCollection: () => void;
+  onNewProject: () => void;
+  onNewTask: () => void;
+  compact?: boolean;
+}) {
+  return (
+    <div className="inline-flex h-9 shrink-0 items-center overflow-hidden rounded-full bg-primary text-primary-foreground shadow-xs">
+      <button
+        type="button"
+        onClick={onAddLink}
+        className={cn(
+          'inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap text-sm font-medium transition-colors hover:bg-primary-foreground/10 focus-visible:bg-primary-foreground/15 focus-visible:outline-none',
+          compact ? 'px-3 text-xs' : 'pl-4 pr-3'
+        )}
+      >
+        <CircleFadingPlus className={compact ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'} />
+        <span>{compact ? 'Add' : 'Add Link'}</span>
+      </button>
+      <span aria-hidden="true" className="h-4 w-px shrink-0 bg-primary-foreground/20" />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label="More create actions"
+            className={cn(
+              'group inline-flex h-full cursor-pointer items-center justify-center transition-colors hover:bg-primary-foreground/10 focus-visible:bg-primary-foreground/15 focus-visible:outline-none',
+              compact ? 'w-8' : 'w-9 pr-0.5'
+            )}
+          >
+            <ChevronDown className="h-3.5 w-3.5 transition-transform duration-150 group-data-[state=open]:rotate-180" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56 p-1.5">
+          <DropdownMenuLabel className="px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            Create new
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator className="my-1" />
+          <DropdownMenuItem onSelect={onNewCollection} className="items-start gap-2.5 px-2.5 py-2">
+            <LibraryBig className="mt-0.5 h-4 w-4 text-muted-foreground" />
+            <div className="flex flex-col">
+              <span className="text-sm font-medium leading-tight">New Collection</span>
+              <span className="text-xs text-muted-foreground">Organize saved links</span>
+            </div>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onNewProject} className="items-start gap-2.5 px-2.5 py-2">
+            <FolderBookmark className="mt-0.5 h-4 w-4 text-muted-foreground" />
+            <div className="flex flex-col">
+              <span className="text-sm font-medium leading-tight">New Project</span>
+              <span className="text-xs text-muted-foreground">Group related tasks</span>
+            </div>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onNewTask} className="items-start gap-2.5 px-2.5 py-2">
+            <ListTodo className="mt-0.5 h-4 w-4 text-muted-foreground" />
+            <div className="flex flex-col">
+              <span className="text-sm font-medium leading-tight">New Task</span>
+              <span className="text-xs text-muted-foreground">Track an action item</span>
+            </div>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }
 
@@ -446,7 +556,11 @@ export function DashboardClient({
     populatedCollections.length > 0
       ? populatedCollections
       : [...data.collections].sort((a, b) => a.name.localeCompare(b.name))
-  ).slice(0, 4);
+  ).slice(0, MAX_DASHBOARD_ITEMS);
+
+  const visibleRecentLinks = data.recentlySavedLinks.slice(0, MAX_DASHBOARD_ITEMS);
+  const visibleActionTasks = data.actionTasks.slice(0, MAX_DASHBOARD_ITEMS);
+  const visibleSources = data.topSources.slice(0, MAX_DASHBOARD_ITEMS);
 
   const topProjects = React.useMemo(() => {
     const statusRank: Record<Project['status'], number> = {
@@ -477,10 +591,15 @@ export function DashboardClient({
         if (b.dueDate) return 1;
         return a.name.localeCompare(b.name);
       })
-      .slice(0, 4);
+      .slice(0, MAX_DASHBOARD_ITEMS);
   }, [data.projects]);
 
   const projectOverdueTasks = data.projects.reduce((sum, p) => sum + p.taskCounts.overdue, 0);
+  const remainingLinks = Math.max(0, data.stats.totalLinks - visibleRecentLinks.length);
+  const remainingTasks = Math.max(0, data.stats.pendingTasks - visibleActionTasks.length);
+  const remainingProjects = Math.max(0, data.projects.length - topProjects.length);
+  const remainingCollections = Math.max(0, data.collections.length - topCollections.length);
+  const remainingSources = Math.max(0, data.topSources.length - visibleSources.length);
 
   return (
     <div className="space-y-6">
@@ -489,89 +608,45 @@ export function DashboardClient({
         subheading="Links, projects, and tasks at a glance."
         actionsClassName="hidden sm:flex"
         actions={
-          <>
-            <Button type="button" onClick={() => openQuickCapture()}>
-              <CircleFadingPlus className="h-4 w-4" />
-              Add Link
-            </Button>
-            <Button type="button" variant="outline" onClick={openCreateCollection}>
-              <LibraryBig className="h-4 w-4" />
-              New Collection
-            </Button>
-            <Button type="button" variant="outline" onClick={openCreateProject}>
-              <FolderBookmark className="h-4 w-4" />
-              New Project
-            </Button>
-            <Button type="button" variant="outline" onClick={() => openCreateTask()}>
-              <ListTodo className="h-4 w-4" />
-              New Task
-            </Button>
-          </>
+          <DashboardCreateMenu
+            onAddLink={() => openQuickCapture()}
+            onNewCollection={openCreateCollection}
+            onNewProject={openCreateProject}
+            onNewTask={() => openCreateTask()}
+          />
         }
       />
 
-      <div className="space-y-2.5 sm:space-y-0">
-        <div className="relative max-w-sm">
+      <div className="flex items-center gap-2 sm:block">
+        <div className="relative min-w-0 flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
             value={globalQuery}
             onChange={e => setGlobalQuery(e.target.value)}
             placeholder="Search links, projects, and tasks..."
-            className="h-9 pl-10 pr-9 bg-card"
+            className="h-9 bg-card pl-10 pr-9"
           />
           {globalQuery && (
             <button
               type="button"
               onClick={() => setGlobalQuery('')}
               aria-label="Clear global search"
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+              className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
             >
               <X className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:hidden">
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => openQuickCapture()}
-            className="h-9 w-full px-2.5 text-xs"
-          >
-            <CircleFadingPlus className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Add Link</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={openCreateCollection}
-            className="h-9 w-full px-2.5 text-xs"
-          >
-            <LibraryBig className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Collection</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={openCreateProject}
-            className="h-9 w-full px-2.5 text-xs"
-          >
-            <FolderBookmark className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Project</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => openCreateTask()}
-            className="h-9 w-full px-2.5 text-xs"
-          >
-            <ListTodo className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Task</span>
-          </Button>
+        <div className="sm:hidden">
+          <DashboardCreateMenu
+            compact
+            onAddLink={() => openQuickCapture()}
+            onNewCollection={openCreateCollection}
+            onNewProject={openCreateProject}
+            onNewTask={() => openCreateTask()}
+          />
         </div>
       </div>
 
@@ -686,14 +761,14 @@ export function DashboardClient({
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <CardTitle>Recent Links</CardTitle>
+        <Card className="flex h-[416px] flex-col">
+          <CardHeader className="flex h-14 shrink-0 flex-row items-center justify-between gap-2 space-y-0">
+            <div className="flex min-w-0 flex-nowrap items-center gap-2">
+              <CardTitle className="truncate">Recent Links</CardTitle>
               {data.stats.unannotatedLinks > 0 && (
                 <Badge
                   variant="secondary"
-                  className="shrink-0 text-[11px] font-normal tabular-nums"
+                  className="shrink-0 whitespace-nowrap text-[11px] font-normal tabular-nums"
                 >
                   {data.stats.unannotatedLinks} without notes
                 </Badge>
@@ -701,33 +776,42 @@ export function DashboardClient({
             </div>
             <Link
               href="/library"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-foreground underline-offset-4 hover:underline"
             >
               Library
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </CardHeader>
-          <CardContent className="space-y-2.5">
-            {data.recentlySavedLinks.length === 0 ? (
-              <SectionEmptyPlaceholder
-                icon={Bookmark}
-                title="No links yet"
-                description="Click Add Link above to save your first Reel, post, or article."
-              />
+          <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {visibleRecentLinks.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center">
+                <SectionEmptyPlaceholder
+                  icon={Bookmark}
+                  title="No links yet"
+                  description="Click Add Link above to save your first Reel, post, or article."
+                />
+              </div>
             ) : (
-              data.recentlySavedLinks.map(link => <CompactLinkRow key={link.id} link={link} />)
+              <>
+                <div className="space-y-2.5">
+                  {visibleRecentLinks.map(link => (
+                    <CompactLinkRow key={link.id} link={link} />
+                  ))}
+                </div>
+                <OverflowFooterLink remaining={remainingLinks} label="in Library" href="/library" />
+              </>
             )}
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <CardTitle>Action Queue</CardTitle>
+        <Card className="flex h-[416px] flex-col">
+          <CardHeader className="flex h-14 shrink-0 flex-row items-center justify-between gap-2 space-y-0">
+            <div className="flex min-w-0 flex-nowrap items-center gap-2">
+              <CardTitle className="truncate">Action Queue</CardTitle>
               {totalTasks > 0 && (
                 <Badge
                   variant="secondary"
-                  className="shrink-0 text-[11px] font-normal tabular-nums"
+                  className="shrink-0 whitespace-nowrap text-[11px] font-normal tabular-nums"
                 >
                   {data.stats.completedTasks}/{totalTasks} done
                 </Badge>
@@ -735,37 +819,48 @@ export function DashboardClient({
             </div>
             <Link
               href="/tasks"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-foreground underline-offset-4 hover:underline"
             >
               Tasks
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </CardHeader>
-          <CardContent className="space-y-2">
-            {data.actionTasks.length === 0 ? (
-              <SectionEmptyPlaceholder
-                icon={ListChecks}
-                title="All caught up"
-                description="Tasks linked to saved links or upcoming due dates appear here."
-              />
+          <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {visibleActionTasks.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center">
+                <SectionEmptyPlaceholder
+                  icon={ListChecks}
+                  title="All caught up"
+                  description="Tasks linked to saved links or upcoming due dates appear here."
+                />
+              </div>
             ) : (
-              data.actionTasks.map(task => (
-                <CompactTaskRow key={task.id} task={task} onComplete={handleMarkDone} />
-              ))
+              <>
+                <div className="space-y-2.5">
+                  {visibleActionTasks.map(task => (
+                    <CompactTaskRow key={task.id} task={task} onComplete={handleMarkDone} />
+                  ))}
+                </div>
+                <OverflowFooterLink
+                  remaining={remainingTasks}
+                  label={remainingTasks === 1 ? 'open task' : 'open tasks'}
+                  href="/tasks"
+                />
+              </>
             )}
           </CardContent>
         </Card>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card className="flex flex-col">
-          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <CardTitle>Projects</CardTitle>
+        <Card className="flex h-[372px] flex-col">
+          <CardHeader className="flex h-14 shrink-0 flex-row items-center justify-between gap-2 space-y-0">
+            <div className="flex min-w-0 flex-nowrap items-center gap-2">
+              <CardTitle className="truncate">Projects</CardTitle>
               {projectOverdueTasks > 0 ? (
                 <Badge
                   variant="destructive"
-                  className="shrink-0 text-[11px] font-normal tabular-nums"
+                  className="shrink-0 whitespace-nowrap text-[11px] font-normal tabular-nums"
                 >
                   {projectOverdueTasks} overdue
                 </Badge>
@@ -773,7 +868,7 @@ export function DashboardClient({
                 activeProjects > 0 && (
                   <Badge
                     variant="secondary"
-                    className="shrink-0 text-[11px] font-normal tabular-nums"
+                    className="shrink-0 whitespace-nowrap text-[11px] font-normal tabular-nums"
                   >
                     {activeProjects} active
                   </Badge>
@@ -782,45 +877,52 @@ export function DashboardClient({
             </div>
             <Link
               href="/projects"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-foreground underline-offset-4 hover:underline"
             >
               All projects
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </CardHeader>
-          <CardContent
-            className={cn(topProjects.length === 0 && 'flex flex-1 items-center justify-center')}
-          >
+          <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {topProjects.length === 0 ? (
-              <SectionEmptyPlaceholder
-                icon={FolderBookmark}
-                title="No projects yet"
-                description="Create a project to group tasks and monitor progress."
-              />
-            ) : (
-              <div className="divide-y divide-border/60">
-                {topProjects.map(project => (
-                  <CompactProjectRow key={project.id} project={project} />
-                ))}
+              <div className="flex flex-1 items-center justify-center">
+                <SectionEmptyPlaceholder
+                  icon={FolderBookmark}
+                  title="No projects yet"
+                  description="Create a project to group tasks and monitor progress."
+                />
               </div>
+            ) : (
+              <>
+                <div className="divide-y divide-border/60">
+                  {topProjects.map(project => (
+                    <CompactProjectRow key={project.id} project={project} />
+                  ))}
+                </div>
+                <OverflowFooterLink
+                  remaining={remainingProjects}
+                  label={remainingProjects === 1 ? 'project' : 'projects'}
+                  href="/projects"
+                />
+              </>
             )}
           </CardContent>
         </Card>
 
-        <Card className="flex flex-col">
-          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-            <CardTitle>Collections &amp; Sources</CardTitle>
+        <Card className="flex h-[372px] flex-col">
+          <CardHeader className="flex h-14 shrink-0 flex-row items-center justify-between gap-2 space-y-0">
+            <CardTitle className="truncate">Collections &amp; Sources</CardTitle>
             <Link
               href={libraryTab === 'collections' ? '/collections' : '/settings'}
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-foreground underline-offset-4 hover:underline"
             >
               {libraryTab === 'collections' ? 'All collections' : 'Manage sources'}
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {totalCategorized > 0 && (
-              <div className="space-y-2">
+              <div className="shrink-0 space-y-2 pb-3">
                 <div className="flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
                   {[
                     { key: 'video' as const, tone: 'bg-foreground' },
@@ -839,7 +941,7 @@ export function DashboardClient({
                   })}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+                <div className="flex items-center justify-between gap-x-2 overflow-hidden whitespace-nowrap text-xs">
                   {SOURCE_TYPE_OPTIONS.map((opt, idx) => {
                     const count = data.categoryCounts[opt.id];
                     const pct =
@@ -851,11 +953,16 @@ export function DashboardClient({
                           ? 'bg-foreground/45'
                           : 'bg-foreground/20';
                     return (
-                      <div key={opt.id} className="inline-flex items-center gap-1.5 tabular-nums">
+                      <div
+                        key={opt.id}
+                        className="inline-flex shrink-0 items-center gap-1.5 tabular-nums"
+                      >
                         <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotTone)} />
                         <span className="text-muted-foreground">{opt.shortLabel}</span>
                         <span className="font-semibold text-foreground">{count}</span>
-                        <span className="text-[11px] text-muted-foreground">({pct}%)</span>
+                        <span className="hidden text-[11px] text-muted-foreground sm:inline">
+                          ({pct}%)
+                        </span>
                       </div>
                     );
                   })}
@@ -866,9 +973,12 @@ export function DashboardClient({
             <Tabs
               value={libraryTab}
               onValueChange={v => setLibraryTab(v as 'collections' | 'sources')}
-              className={cn(totalCategorized > 0 && 'border-t border-border/60 pt-3')}
+              className={cn(
+                'flex min-h-0 flex-1 flex-col',
+                totalCategorized > 0 && 'border-t border-border/60 pt-3'
+              )}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex shrink-0 items-center justify-between gap-2">
                 <TabsList className="h-7 p-0.5">
                   <TabsTrigger value="collections" className="px-2.5 py-0.5 text-[11px]">
                     Collections
@@ -877,98 +987,124 @@ export function DashboardClient({
                     Top Sources
                   </TabsTrigger>
                 </TabsList>
-                <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-muted-foreground tabular-nums">
                   {libraryTab === 'collections'
                     ? `${activeCollectionsCount}/${data.collections.length} active`
                     : `${totalCategorized} total`}
                 </span>
               </div>
 
-              <TabsContent value="collections" className="mt-2">
+              <TabsContent
+                value="collections"
+                className="mt-2 min-h-0 flex-1 flex-col data-[state=active]:flex"
+              >
                 {topCollections.length === 0 ? (
-                  <SectionEmptyPlaceholder
-                    icon={LibraryBig}
-                    title="No collections yet"
-                    description="Create a collection to organize your saved links."
-                  />
-                ) : (
-                  <div className="divide-y divide-border/60">
-                    {topCollections.map(col => (
-                      <Link
-                        key={col.id}
-                        href={`/collections/${col.id}`}
-                        className="-mx-1.5 flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted/45"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span
-                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border bg-background"
-                            style={{ borderColor: col.color }}
-                          >
-                            <CollectionIcon
-                              name={col.icon}
-                              className="h-3 w-3"
-                              style={{ color: col.color }}
-                            />
-                          </span>
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {col.name}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2.5 tabular-nums">
-                          <span className="hidden text-[11px] text-muted-foreground sm:inline">
-                            {col.sourceCounts.video}v · {col.sourceCounts.post}p ·{' '}
-                            {col.sourceCounts.reading}r
-                          </span>
-                          <Badge variant="secondary" className="px-2 py-0 text-[11px]">
-                            {col.itemCount}
-                          </Badge>
-                        </div>
-                      </Link>
-                    ))}
+                  <div className="flex flex-1 items-center justify-center">
+                    <SectionEmptyPlaceholder
+                      icon={LibraryBig}
+                      title="No collections yet"
+                      description="Create a collection to organize your saved links."
+                    />
                   </div>
-                )}
-              </TabsContent>
-
-              <TabsContent value="sources" className="mt-2">
-                {data.topSources.length === 0 ? (
-                  <SectionEmptyPlaceholder
-                    icon={BarChart3}
-                    title="No sources yet"
-                    description="Save a link to see your top sources here."
-                  />
                 ) : (
-                  <div className="divide-y divide-border/60">
-                    {data.topSources.slice(0, 4).map(src => {
-                      const share =
-                        totalCategorized > 0 ? Math.round((src.count / totalCategorized) * 100) : 0;
-                      return (
+                  <>
+                    <div className="divide-y divide-border/60">
+                      {topCollections.map(col => (
                         <Link
-                          key={src.id}
-                          href={`/library?source=${encodeURIComponent(src.id)}`}
-                          className="-mx-1.5 flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted/45"
+                          key={col.id}
+                          href={`/collections/${col.id}`}
+                          className="-mx-1.5 flex h-11 items-center justify-between gap-3 rounded-lg px-2 transition-colors hover:bg-muted/45"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
-                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border/80 bg-background">
+                            <span
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border bg-background"
+                              style={{ borderColor: col.color }}
+                            >
                               <CollectionIcon
-                                name={src.icon}
+                                name={col.icon}
                                 className="h-3 w-3"
-                                style={{ color: src.color }}
+                                style={{ color: col.color }}
                               />
                             </span>
                             <span className="truncate text-sm font-medium text-foreground">
-                              {src.name}
+                              {col.name}
                             </span>
                           </div>
-                          <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                            <span className="text-[11px] text-muted-foreground">{share}%</span>
+                          <div className="flex shrink-0 items-center gap-2.5 tabular-nums">
+                            <span className="hidden text-[11px] text-muted-foreground sm:inline">
+                              {col.sourceCounts.video}v · {col.sourceCounts.post}p ·{' '}
+                              {col.sourceCounts.reading}r
+                            </span>
                             <Badge variant="secondary" className="px-2 py-0 text-[11px]">
-                              {src.count}
+                              {col.itemCount}
                             </Badge>
                           </div>
                         </Link>
-                      );
-                    })}
+                      ))}
+                    </div>
+                    <OverflowFooterLink
+                      remaining={remainingCollections}
+                      label={remainingCollections === 1 ? 'collection' : 'collections'}
+                      href="/collections"
+                    />
+                  </>
+                )}
+              </TabsContent>
+
+              <TabsContent
+                value="sources"
+                className="mt-2 min-h-0 flex-1 flex-col data-[state=active]:flex"
+              >
+                {visibleSources.length === 0 ? (
+                  <div className="flex flex-1 items-center justify-center">
+                    <SectionEmptyPlaceholder
+                      icon={BarChart3}
+                      title="No sources yet"
+                      description="Save a link to see your top sources here."
+                    />
                   </div>
+                ) : (
+                  <>
+                    <div className="divide-y divide-border/60">
+                      {visibleSources.map(src => {
+                        const share =
+                          totalCategorized > 0
+                            ? Math.round((src.count / totalCategorized) * 100)
+                            : 0;
+                        return (
+                          <Link
+                            key={src.id}
+                            href={`/library?source=${encodeURIComponent(src.id)}`}
+                            className="-mx-1.5 flex h-11 items-center justify-between gap-3 rounded-lg px-2 transition-colors hover:bg-muted/45"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border/80 bg-background">
+                                <CollectionIcon
+                                  name={src.icon}
+                                  className="h-3 w-3"
+                                  style={{ color: src.color }}
+                                />
+                              </span>
+                              <span className="truncate text-sm font-medium text-foreground">
+                                {src.name}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                              <span className="text-[11px] text-muted-foreground">{share}%</span>
+                              <Badge variant="secondary" className="px-2 py-0 text-[11px]">
+                                {src.count}
+                              </Badge>
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                    <OverflowFooterLink
+                      remaining={remainingSources}
+                      label={remainingSources === 1 ? 'source' : 'sources'}
+                      href="/settings"
+                    />
+                  </>
                 )}
               </TabsContent>
             </Tabs>

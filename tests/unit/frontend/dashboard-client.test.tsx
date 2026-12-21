@@ -146,13 +146,19 @@ const mockDashboardData: DashboardData = {
   actionTasks: [mockTask],
 };
 
+const mockOpenQuickCapture = vi.fn();
+const mockOpenCreateCollection = vi.fn();
+const mockOpenCreateProject = vi.fn();
+const mockOpenCreateTask = vi.fn();
+const mockOpenEditTask = vi.fn();
+
 vi.mock('@/components/vault/vault-action-context', () => ({
   useVaultActions: () => ({
-    openQuickCapture: vi.fn(),
-    openCreateCollection: vi.fn(),
-    openCreateProject: vi.fn(),
-    openCreateTask: vi.fn(),
-    openEditTask: vi.fn(),
+    openQuickCapture: mockOpenQuickCapture,
+    openCreateCollection: mockOpenCreateCollection,
+    openCreateProject: mockOpenCreateProject,
+    openCreateTask: mockOpenCreateTask,
+    openEditTask: mockOpenEditTask,
   }),
 }));
 
@@ -260,5 +266,138 @@ describe('DashboardClient', () => {
       screen.getByText(/Search results \(0 links, 1 projects, 1 tasks\)/i)
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Matching Projects' })).toBeInTheDocument();
+  });
+
+  it('consolidates header actions into a split Add Link button with a create menu', () => {
+    mockOpenQuickCapture.mockClear();
+    mockOpenCreateCollection.mockClear();
+    mockOpenCreateProject.mockClear();
+    mockOpenCreateTask.mockClear();
+
+    render(
+      <DashboardClient data={mockDashboardData} allLinks={[mockLink]} allTasks={[mockTask]} />
+    );
+
+    const addLinkButton = screen.getByRole('button', { name: 'Add Link' });
+    fireEvent.click(addLinkButton);
+    expect(mockOpenQuickCapture).toHaveBeenCalledTimes(1);
+
+    const [moreTrigger] = screen.getAllByRole('button', { name: 'More create actions' });
+    fireEvent.pointerDown(moreTrigger, { button: 0 });
+    fireEvent.click(moreTrigger);
+
+    expect(screen.getByRole('menuitem', { name: /New Collection/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /New Project/i })).toBeInTheDocument();
+    const newTaskItem = screen.getByRole('menuitem', { name: /New Task/i });
+    fireEvent.click(newTaskItem);
+    expect(mockOpenCreateTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps all 4 dashboard cards at 4 entries and locks card heights for both empty and overflowing data', () => {
+    const manyLinks = Array.from({ length: 6 }, (_, i) => ({
+      ...mockLink,
+      id: `link-${i}`,
+      title: `Link item ${i}`,
+    }));
+    const manyTasks = Array.from({ length: 6 }, (_, i) => ({
+      ...mockTask,
+      id: `task-${i}`,
+      title: `Task item ${i}`,
+    }));
+    const manyProjects = Array.from({ length: 6 }, (_, i) => ({
+      ...mockProject,
+      id: `proj-${i}`,
+      name: `Project ${i}`,
+    }));
+    const manyCollections = Array.from({ length: 6 }, (_, i) => ({
+      ...mockDashboardData.collections[0],
+      id: `col-${i}`,
+      name: `Collection ${i}`,
+    }));
+
+    const fullData: DashboardData = {
+      ...mockDashboardData,
+      stats: { ...mockDashboardData.stats, totalLinks: 6, pendingTasks: 6, totalCollections: 6 },
+      recentlySavedLinks: manyLinks,
+      actionTasks: manyTasks,
+      projects: manyProjects,
+      collections: manyCollections,
+    };
+
+    const { rerender } = render(
+      <DashboardClient data={fullData} allLinks={manyLinks} allTasks={manyTasks} />
+    );
+
+    const recentCard = screen
+      .getByRole('heading', { name: 'Recent Links' })
+      .closest('.rounded-xl') as HTMLElement;
+    const actionCard = screen
+      .getByRole('heading', { name: 'Action Queue' })
+      .closest('.rounded-xl') as HTMLElement;
+    const projectsCard = screen
+      .getByRole('heading', { name: 'Projects' })
+      .closest('.rounded-xl') as HTMLElement;
+    const libraryCard = screen
+      .getByRole('heading', { name: 'Collections & Sources' })
+      .closest('.rounded-xl') as HTMLElement;
+
+    expect(recentCard.className).toContain('h-[416px]');
+    expect(actionCard.className).toContain('h-[416px]');
+    expect(projectsCard.className).toContain('h-[372px]');
+    expect(libraryCard.className).toContain('h-[372px]');
+
+    // Strictly capped at 4 visible items with quiet overflow link
+    expect(within(recentCard).queryByText('Link item 4')).not.toBeInTheDocument();
+    expect(within(recentCard).getByRole('link', { name: /\+2 more in Library/i })).toHaveAttribute(
+      'href',
+      '/library'
+    );
+    expect(within(actionCard).queryByText('Task item 4')).not.toBeInTheDocument();
+    expect(within(actionCard).getByRole('link', { name: /\+2 more open tasks/i })).toHaveAttribute(
+      'href',
+      '/tasks'
+    );
+    expect(within(projectsCard).queryByText('Project 4')).not.toBeInTheDocument();
+    expect(within(projectsCard).getByRole('link', { name: /\+2 more projects/i })).toHaveAttribute(
+      'href',
+      '/projects'
+    );
+    expect(within(libraryCard).queryByText('Collection 4')).not.toBeInTheDocument();
+    expect(
+      within(libraryCard).getByRole('link', { name: /\+2 more collections/i })
+    ).toHaveAttribute('href', '/collections');
+
+    // Empty state retains exact same fixed heights
+    const emptyData: DashboardData = {
+      ...mockDashboardData,
+      stats: {
+        ...mockDashboardData.stats,
+        totalLinks: 0,
+        pendingTasks: 0,
+        completedTasks: 0,
+        totalCollections: 0,
+      },
+      categoryCounts: { video: 0, post: 0, reading: 0 },
+      recentlySavedLinks: [],
+      actionTasks: [],
+      projects: [],
+      collections: [],
+      topSources: [],
+    };
+    rerender(<DashboardClient data={emptyData} allLinks={[]} allTasks={[]} />);
+
+    expect(
+      screen.getByRole('heading', { name: 'Recent Links' }).closest('.rounded-xl')?.className
+    ).toContain('h-[416px]');
+    expect(
+      screen.getByRole('heading', { name: 'Action Queue' }).closest('.rounded-xl')?.className
+    ).toContain('h-[416px]');
+    expect(
+      screen.getByRole('heading', { name: 'Projects' }).closest('.rounded-xl')?.className
+    ).toContain('h-[372px]');
+    expect(
+      screen.getByRole('heading', { name: 'Collections & Sources' }).closest('.rounded-xl')
+        ?.className
+    ).toContain('h-[372px]');
   });
 });
