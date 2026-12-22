@@ -28,8 +28,8 @@ describe('Select component bounds & truncation', () => {
     expect(trigger.className).toContain('[&>span]:truncate');
 
     const listbox = screen.getByRole('listbox');
-    expect(listbox.className).toContain('w-[var(--radix-select-trigger-width)]');
-    expect(listbox.className).toContain('max-w-[var(--radix-select-content-available-width)]');
+    expect(listbox.className).toContain('w-(--radix-select-trigger-width)');
+    expect(listbox.className).toContain('max-w-(--radix-select-content-available-width)');
 
     const option = screen.getByRole('option');
     expect(option.className).toContain('min-w-0');

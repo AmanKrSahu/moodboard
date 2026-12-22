@@ -251,7 +251,7 @@ function VideoPlayerModalInner({ link, playable }: { link: SavedLink; playable: 
             className={cn(
               'w-full overflow-hidden bg-black',
               isPortrait
-                ? 'h-full sm:aspect-[9/16] sm:h-[min(76dvh,680px)] sm:w-auto'
+                ? 'h-full sm:aspect-9/16 sm:h-[min(76dvh,680px)] sm:w-auto'
                 : 'aspect-video'
             )}
           >
@@ -294,7 +294,7 @@ export function VideoPlayerModal({
           'gap-0 overflow-hidden border-0 bg-black p-0 text-white shadow-2xl',
           'inset-0 h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 rounded-none',
           'sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-auto sm:max-h-[90dvh] sm:w-[calc(100%-2rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:border-white/15',
-          isPortrait ? 'sm:max-w-[420px]' : 'sm:max-w-4xl'
+          isPortrait ? 'sm:max-w-105' : 'sm:max-w-4xl'
         )}
       >
         {open && link && playable ? (

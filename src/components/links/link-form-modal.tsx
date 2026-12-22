@@ -681,7 +681,7 @@ function LinkFormModalInner({
               value={notes}
               onChange={e => setNotes(e.target.value)}
               placeholder="Key takeaway..."
-              className="min-h-[72px]"
+              className="min-h-18"
             />
           </div>
         )}
@@ -779,7 +779,7 @@ function LinkFormModalInner({
                   onChange={handleTagChange}
                   onKeyDown={handleTagKeyDown}
                   onBlur={() => commitTagDraft()}
-                  className="min-w-[110px] flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+                  className="min-w-27.5 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
                 />
               </div>
             </div>
@@ -794,7 +794,7 @@ function LinkFormModalInner({
                 }
                 value={notes}
                 onChange={setNotes}
-                minHeightClass="min-h-[120px]"
+                minHeightClass="min-h-30"
               />
             )}
           </div>

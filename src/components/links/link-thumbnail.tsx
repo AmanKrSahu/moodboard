@@ -176,7 +176,7 @@ export function ThumbnailPlayButton({
   const icon = (
     <Play
       className={cn(
-        'translate-x-[1px] fill-white text-white',
+        'translate-x-px fill-white text-white',
         compact || !hasThumbnail ? 'h-3.5 w-3.5' : 'h-5 w-5'
       )}
     />

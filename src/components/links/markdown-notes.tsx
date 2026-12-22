@@ -199,7 +199,7 @@ export function MarkdownNotesEditor({
   value,
   onChange,
   placeholder = 'Write takeaways, context, or next steps (supports Markdown)...',
-  minHeightClass = 'min-h-[160px]',
+  minHeightClass = 'min-h-40',
   id,
   label,
 }: {

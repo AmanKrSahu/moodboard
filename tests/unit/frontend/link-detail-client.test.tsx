@@ -71,8 +71,8 @@ describe('LinkDetailClient UI refinements', () => {
     const thumbImg = screen.getByRole('img', { name: sampleLink.title! });
     const mediaCard = thumbImg.parentElement?.parentElement;
     expect(thumbImg.className).toContain('absolute');
-    expect(mediaCard?.className).toContain('aspect-[4/5]');
-    expect(mediaCard?.className).toContain('sm:max-w-[260px]');
+    expect(mediaCard?.className).toContain('aspect-4/5');
+    expect(mediaCard?.className).toContain('sm:max-w-65');
 
     const titleHeading = screen.getByRole('heading', { name: sampleLink.title! });
     expect(mediaCard?.contains(titleHeading)).toBe(false);

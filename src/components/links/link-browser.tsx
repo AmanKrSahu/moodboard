@@ -498,7 +498,7 @@ export function LinkBrowser({
           </Popover>
 
           <Select value={sortBy} onValueChange={v => setSortBy(v as SortOption)}>
-            <SelectTrigger className="h-9 w-[155px] text-xs">
+            <SelectTrigger className="h-9 w-38.75 text-xs">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>

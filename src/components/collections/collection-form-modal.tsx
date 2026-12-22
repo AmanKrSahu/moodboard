@@ -148,7 +148,7 @@ function CollectionFormModalInner({
                   />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="start" className="w-[296px] space-y-2.5 p-3">
+              <PopoverContent align="start" className="w-74 space-y-2.5 p-3">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -254,7 +254,7 @@ function CollectionFormModalInner({
             id="collection-description"
             rows={2}
             placeholder="What kinds of links belong here?"
-            className="min-h-[68px]"
+            className="min-h-17"
             {...form.register('description')}
           />
           {form.formState.errors.description && (
@@ -347,7 +347,7 @@ export function CollectionFormModal({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="sm:max-w-110">
         {open ? (
           <CollectionFormModalInner
             key={editingCollection?.id ?? 'new'}

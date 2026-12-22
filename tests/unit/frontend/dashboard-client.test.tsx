@@ -349,10 +349,10 @@ describe('DashboardClient', () => {
       .getByRole('heading', { name: 'Collections & Sources' })
       .closest('.rounded-xl') as HTMLElement;
 
-    expect(recentCard.className).toContain('h-[416px]');
-    expect(actionCard.className).toContain('h-[416px]');
-    expect(projectsCard.className).toContain('h-[372px]');
-    expect(libraryCard.className).toContain('h-[372px]');
+    expect(recentCard.className).toContain('h-104');
+    expect(actionCard.className).toContain('h-104');
+    expect(projectsCard.className).toContain('h-93');
+    expect(libraryCard.className).toContain('h-93');
 
     // Strictly capped at 4 visible items with quiet overflow link
     expect(within(recentCard).queryByText('Link item 4')).not.toBeInTheDocument();
@@ -396,16 +396,16 @@ describe('DashboardClient', () => {
 
     expect(
       screen.getByRole('heading', { name: 'Recent Links' }).closest('.rounded-xl')?.className
-    ).toContain('h-[416px]');
+    ).toContain('h-104');
     expect(
       screen.getByRole('heading', { name: 'Action Queue' }).closest('.rounded-xl')?.className
-    ).toContain('h-[416px]');
+    ).toContain('h-104');
     expect(
       screen.getByRole('heading', { name: 'Projects' }).closest('.rounded-xl')?.className
-    ).toContain('h-[372px]');
+    ).toContain('h-93');
     expect(
       screen.getByRole('heading', { name: 'Collections & Sources' }).closest('.rounded-xl')
         ?.className
-    ).toContain('h-[372px]');
+    ).toContain('h-93');
   });
 });

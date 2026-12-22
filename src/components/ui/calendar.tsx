@@ -143,15 +143,12 @@ export function Calendar({
         month_grid: cn('w-full border-collapse', defaultClassNames.month_grid),
         weekdays: cn('flex', defaultClassNames.weekdays),
         weekday: cn(
-          'flex-1 rounded-md text-[0.75rem] font-normal text-muted-foreground select-none w-8 text-center',
+          'flex-1 rounded-md text-xs font-normal text-muted-foreground select-none w-8 text-center',
           defaultClassNames.weekday
         ),
         week: cn('mt-1.5 flex w-full', defaultClassNames.week),
         week_number_header: cn('w-8 select-none', defaultClassNames.week_number_header),
-        week_number: cn(
-          'text-[0.75rem] text-muted-foreground select-none',
-          defaultClassNames.week_number
-        ),
+        week_number: cn('text-xs text-muted-foreground select-none', defaultClassNames.week_number),
         day: cn(
           'group/day relative aspect-square h-8 w-8 rounded-full p-0 text-center select-none',
           defaultClassNames.day

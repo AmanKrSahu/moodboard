@@ -68,7 +68,7 @@ function LinkMediaCard({
 
   return (
     <div
-      className="relative mx-auto aspect-[4/5] w-full overflow-hidden rounded-2xl border border-border/70 bg-black shadow-xs sm:max-w-[260px] lg:mx-0 lg:max-w-none"
+      className="relative mx-auto aspect-4/5 w-full overflow-hidden rounded-2xl border border-border/70 bg-black shadow-xs sm:max-w-65 lg:mx-0 lg:max-w-none"
       style={{ aspectRatio: '4 / 5' }}
     >
       <LinkThumbnail
@@ -493,11 +493,7 @@ export function LinkDetailClient({ link, linkedTasks }: { link: SavedLink; linke
               </Button>
             </CardHeader>
             <CardContent>
-              <MarkdownNotesEditor
-                value={notes}
-                onChange={setNotes}
-                minHeightClass="min-h-[240px]"
-              />
+              <MarkdownNotesEditor value={notes} onChange={setNotes} minHeightClass="min-h-60" />
             </CardContent>
           </Card>
           <Card>
