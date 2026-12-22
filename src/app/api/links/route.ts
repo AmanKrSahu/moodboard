@@ -36,7 +36,16 @@ export async function POST(request: Request) {
 
   const res = await createLinkAction(body);
   if (!res.success) {
-    return NextResponse.json({ success: false, error: res.error }, { status: 400 });
+    const isDuplicate = res.code === 'DUPLICATE_URL';
+    return NextResponse.json(
+      {
+        success: false,
+        error: res.error,
+        ...(res.code ? { code: res.code } : {}),
+        ...(res.existingLinkId ? { existingLinkId: res.existingLinkId } : {}),
+      },
+      { status: isDuplicate ? 409 : 400 }
+    );
   }
 
   return NextResponse.json({ success: true, data: res.data }, { status: 201 });

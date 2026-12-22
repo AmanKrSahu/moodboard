@@ -13,10 +13,12 @@ import {
   Pin,
   SlidersHorizontal,
   Sparkles,
+  SquarePen,
   X,
 } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
 import { SOURCE_TYPE_OPTIONS } from '@/constants/sources.constant';
+import { ApiError } from '@/hooks/api/use-api';
 import { useLinkMutations } from '@/hooks/api/use-vault';
 import { useOptionalVaultActions } from '@/components/vault/vault-action-context';
 import { matchSourceForUrl, normalizeSourceUrl } from '@/lib/utils/source';
@@ -54,6 +56,8 @@ function LinkFormModalInner({
   editingLink,
   defaultCollectionId,
   quickMode,
+  existingLinks = [],
+  onOpenExistingLink,
   onSuccess,
 }: {
   onClose: () => void;
@@ -62,6 +66,8 @@ function LinkFormModalInner({
   editingLink?: SavedLink | null;
   defaultCollectionId?: string;
   quickMode: boolean;
+  existingLinks?: SavedLink[];
+  onOpenExistingLink?: (link: SavedLink) => void;
   onSuccess?: (id?: string) => void;
 }) {
   const { createLink, updateLink } = useLinkMutations();
@@ -139,6 +145,39 @@ function LinkFormModalInner({
     return normalizeSourceUrl(url);
   }, [url]);
 
+  const existingByUrl = React.useMemo(() => {
+    const map = new Map<string, SavedLink>();
+    for (const item of existingLinks) {
+      map.set(item.url, item);
+      const norm = normalizeSourceUrl(item.url);
+      if (norm.valid && !map.has(norm.normalizedUrl)) {
+        map.set(norm.normalizedUrl, item);
+      }
+    }
+    return map;
+  }, [existingLinks]);
+
+  const duplicateLink = React.useMemo(() => {
+    if (!urlCheck?.valid) return null;
+    const match = existingByUrl.get(urlCheck.normalizedUrl);
+    if (!match) return null;
+    if (editingLink && match.id === editingLink.id) return null;
+    return match;
+  }, [urlCheck, existingByUrl, editingLink]);
+
+  const switchToExistingLink = React.useCallback(
+    (link: SavedLink) => {
+      if (!onOpenExistingLink) return false;
+      metaRequestIdRef.current += 1;
+      fetchAbortRef.current?.abort();
+      setFetchingMeta(false);
+      toast.info('This URL is already saved — opened for editing.');
+      onOpenExistingLink(link);
+      return true;
+    },
+    [onOpenExistingLink]
+  );
+
   React.useEffect(() => {
     return () => {
       fetchAbortRef.current?.abort();
@@ -204,7 +243,7 @@ function LinkFormModalInner({
   }, []);
 
   React.useEffect(() => {
-    if (isEditing) return;
+    if (isEditing || duplicateLink) return;
     if (!urlCheck || !urlCheck.valid) return;
     if (lastFetchedUrlRef.current === urlCheck.normalizedUrl) return;
 
@@ -214,7 +253,7 @@ function LinkFormModalInner({
     }, 550);
 
     return () => window.clearTimeout(timer);
-  }, [isEditing, urlCheck, fetchUrlMetadata]);
+  }, [isEditing, duplicateLink, urlCheck, fetchUrlMetadata]);
 
   const handleUrlChange = (nextUrl: string) => {
     setUrl(nextUrl);
@@ -271,10 +310,31 @@ function LinkFormModalInner({
         toast.info('Clipboard is empty');
         return;
       }
-      handleUrlChange(text.trim());
+      const trimmed = text.trim();
+      const check = normalizeSourceUrl(trimmed);
+      if (!isEditing && check.valid) {
+        const match = existingByUrl.get(check.normalizedUrl);
+        if (match && switchToExistingLink(match)) {
+          return;
+        }
+      }
+      handleUrlChange(trimmed);
       toast.success('Pasted URL from clipboard');
     } catch {
       toast.info('Use Ctrl+V / Cmd+V in the URL field');
+    }
+  };
+
+  const handleUrlInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    if (isEditing || !onOpenExistingLink) return;
+    const pasted = e.clipboardData.getData('text').trim();
+    if (!pasted) return;
+    const check = normalizeSourceUrl(pasted);
+    if (!check.valid) return;
+    const match = existingByUrl.get(check.normalizedUrl);
+    if (match) {
+      e.preventDefault();
+      switchToExistingLink(match);
     }
   };
 
@@ -333,6 +393,10 @@ function LinkFormModalInner({
     e.preventDefault();
     setErrorMsg(null);
 
+    if (!isEditing && duplicateLink && switchToExistingLink(duplicateLink)) {
+      return;
+    }
+
     if (collectionIds.length === 0) {
       setErrorMsg('Please select at least one collection.');
       return;
@@ -388,6 +452,36 @@ function LinkFormModalInner({
       onClose();
       onSuccess?.(editingLink?.id);
     } catch (error) {
+      if (
+        !isEditing &&
+        error instanceof ApiError &&
+        error.code === 'DUPLICATE_URL' &&
+        onOpenExistingLink
+      ) {
+        const cachedMatch =
+          (error.existingLinkId
+            ? existingLinks.find(item => item.id === error.existingLinkId)
+            : null) ?? duplicateLink;
+        if (cachedMatch && switchToExistingLink(cachedMatch)) {
+          return;
+        }
+        if (error.existingLinkId) {
+          try {
+            const detailRes = await fetch(`/api/links/${encodeURIComponent(error.existingLinkId)}`);
+            if (detailRes.ok) {
+              const detailJson = (await detailRes.json()) as {
+                success?: boolean;
+                data?: SavedLink;
+              };
+              if (detailJson.success && detailJson.data && switchToExistingLink(detailJson.data)) {
+                return;
+              }
+            }
+          } catch {
+            // Fall through to standard error display if fetch fails.
+          }
+        }
+      }
       setErrorMsg(error instanceof Error ? error.message : 'Could not save link.');
     } finally {
       setSubmitting(false);
@@ -430,6 +524,7 @@ function LinkFormModalInner({
               placeholder="https://..."
               value={url}
               onChange={e => handleUrlChange(e.target.value)}
+              onPaste={handleUrlInputPaste}
               className="flex-1 font-mono text-xs sm:text-sm"
               required
             />
@@ -468,7 +563,7 @@ function LinkFormModalInner({
               )}
             </Button>
           </div>
-          {urlCheck && urlCheck.valid && (
+          {urlCheck && urlCheck.valid && !duplicateLink && (
             <p className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
@@ -476,11 +571,39 @@ function LinkFormModalInner({
               </span>
             </p>
           )}
+          {duplicateLink && (
+            <div className="flex items-center justify-between gap-2.5 rounded-xl border border-amber-500/30 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+              <div className="flex min-w-0 items-center gap-2">
+                <SquarePen className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="truncate">
+                  {isEditing
+                    ? 'Another saved link already uses this URL.'
+                    : `Already saved in ${duplicateLink.collectionName}${
+                        duplicateLink.collections && duplicateLink.collections.length > 1
+                          ? ` +${duplicateLink.collections.length - 1}`
+                          : ''
+                      }.`}
+                </span>
+              </div>
+              {onOpenExistingLink && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => switchToExistingLink(duplicateLink)}
+                  className="h-7 shrink-0 rounded-full border-amber-500/40 bg-background px-2.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                >
+                  Edit link
+                </Button>
+              )}
+            </div>
+          )}
           {urlCheck && !urlCheck.valid && (
             <p className="text-[11px] text-amber-600 dark:text-amber-400">{urlCheck.error}</p>
           )}
           {quickMode &&
             !isEditing &&
+            !duplicateLink &&
             urlCheck?.valid &&
             (fetchingMeta || title.trim() || thumbnailUrl.trim()) && (
               <div className="flex items-center gap-2.5 rounded-xl border border-border bg-muted/40 p-2">
@@ -865,6 +988,8 @@ export function LinkFormModal({
   editingLink,
   defaultCollectionId,
   quickMode = false,
+  existingLinks,
+  onOpenExistingLink,
   onSuccess,
 }: {
   open: boolean;
@@ -874,6 +999,8 @@ export function LinkFormModal({
   editingLink?: SavedLink | null;
   defaultCollectionId?: string;
   quickMode?: boolean;
+  existingLinks?: SavedLink[];
+  onOpenExistingLink?: (link: SavedLink) => void;
   onSuccess?: (id?: string) => void;
 }) {
   return (
@@ -888,6 +1015,8 @@ export function LinkFormModal({
             editingLink={editingLink}
             defaultCollectionId={defaultCollectionId}
             quickMode={quickMode}
+            existingLinks={existingLinks}
+            onOpenExistingLink={onOpenExistingLink}
             onSuccess={onSuccess}
           />
         ) : null}
