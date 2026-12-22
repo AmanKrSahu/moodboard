@@ -37,7 +37,7 @@ const DropdownMenuSubContent = React.forwardRef<
       ref={ref}
       collisionPadding={collisionPadding}
       className={cn(
-        'no-scrollbar z-50 min-w-[8rem] overflow-hidden rounded-xl border border-border bg-background p-1 text-foreground shadow-lg',
+        'no-scrollbar z-50 min-w-32 overflow-hidden rounded-xl border border-border bg-background p-1 text-foreground shadow-lg',
         className
       )}
       {...props}
@@ -56,7 +56,7 @@ const DropdownMenuContent = React.forwardRef<
       sideOffset={sideOffset}
       collisionPadding={collisionPadding}
       className={cn(
-        'no-scrollbar z-50 min-w-[11rem] overflow-hidden rounded-xl border border-border bg-background p-1 text-foreground shadow-lg',
+        'no-scrollbar z-50 min-w-44 overflow-hidden rounded-xl border border-border bg-background p-1 text-foreground shadow-lg',
         className
       )}
       {...props}
@@ -72,7 +72,7 @@ const DropdownMenuItem = React.forwardRef<
   <DropdownMenuPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-sm outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
+      'relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-sm outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
       className
     )}
     {...props}

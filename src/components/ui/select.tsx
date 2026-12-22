@@ -38,10 +38,10 @@ const SelectContent = React.forwardRef<
       ref={ref}
       collisionPadding={collisionPadding}
       className={cn(
-        'no-scrollbar relative z-50 max-h-[min(18rem,var(--radix-select-content-available-height))] max-w-[var(--radix-select-content-available-width)] overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-lg',
+        'no-scrollbar relative z-50 max-h-[min(18rem,var(--radix-select-content-available-height))] max-w-(--radix-select-content-available-width) overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-lg',
         position === 'popper'
-          ? 'w-[var(--radix-select-trigger-width)] data-[side=bottom]:translate-y-1 data-[side=top]:-translate-y-1'
-          : 'min-w-[8rem]',
+          ? 'w-(--radix-select-trigger-width) data-[side=bottom]:translate-y-1 data-[side=top]:-translate-y-1'
+          : 'min-w-32',
         className
       )}
       position={position}
@@ -67,7 +67,7 @@ const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex w-full min-w-0 cursor-pointer select-none items-center rounded-md py-1.5 pl-8 pr-2.5 text-sm outline-none focus:bg-muted/70 focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:truncate',
+      'relative flex w-full min-w-0 cursor-pointer select-none items-center rounded-md py-1.5 pl-8 pr-2.5 text-sm outline-none focus:bg-muted/70 focus:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:truncate',
       className
     )}
     {...props}

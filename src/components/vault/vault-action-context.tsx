@@ -5,6 +5,7 @@ import { useApiQuery } from '@/hooks/api/use-api';
 import { VAULT_QUERY_KEYS } from '@/hooks/api/use-vault';
 import type {
   Collection,
+  CollectionSummary,
   Project,
   SavedLink,
   Source,
@@ -26,6 +27,7 @@ export interface LinkSummaryOption {
   title: string | null;
   url: string;
   collectionName: string;
+  collections?: CollectionSummary[];
   platform: SourcePlatform;
   sourceType: SourceType;
 }

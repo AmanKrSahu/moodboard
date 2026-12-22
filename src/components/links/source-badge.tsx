@@ -41,7 +41,7 @@ export function SourceBadge({
       ) : (
         <SourceTypeIcon sourceType={sourceType} className="h-3 w-3 shrink-0 text-foreground/75" />
       )}
-      <span className="max-w-[120px] truncate">{displayLabel}</span>
+      <span className="max-w-30 truncate">{displayLabel}</span>
       {showTypeSuffix && <span className="text-muted-foreground/70">· {typeLabel}</span>}
     </span>
   );

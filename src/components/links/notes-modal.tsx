@@ -44,7 +44,7 @@ function NotesModalInner({ link, onClose }: { link: SavedLink; onClose: () => vo
         </DialogDescription>
       </DialogHeader>
 
-      <MarkdownNotesEditor value={notes} onChange={setNotes} minHeightClass="min-h-[200px]" />
+      <MarkdownNotesEditor value={notes} onChange={setNotes} minHeightClass="min-h-50" />
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>

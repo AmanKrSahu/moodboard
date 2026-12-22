@@ -230,9 +230,15 @@ export function TasksBoard({
       if (priorityFilters.length > 0 && !priorityFilters.includes(task.priority)) return false;
 
       if (activeCollectionFilters.length > 0) {
+        const taskColIds =
+          task.collections && task.collections.length > 0
+            ? task.collections.map(c => c.id)
+            : task.collectionId
+              ? [task.collectionId]
+              : [];
         const matchesCollection = activeCollectionFilters.some(filterId => {
           if (filterId === 'standalone') return task.linkId === null;
-          return task.collectionId === filterId;
+          return taskColIds.includes(filterId);
         });
         if (!matchesCollection) return false;
       }
@@ -264,6 +270,7 @@ export function TasksBoard({
           task.linkTitle ?? '',
           task.linkSourceName ?? '',
           task.collectionName ?? '',
+          ...(task.collections?.map(c => c.name) ?? []),
         ]
           .join(' ')
           .toLowerCase();
@@ -855,8 +862,18 @@ export function TasksBoard({
                                 </span>
                               </Link>
                               {task.collectionName && (
-                                <span className="shrink-0 text-[10px] text-muted-foreground">
+                                <span
+                                  title={
+                                    task.collections && task.collections.length > 0
+                                      ? task.collections.map(c => c.name).join(', ')
+                                      : task.collectionName
+                                  }
+                                  className="shrink-0 text-[10px] text-muted-foreground"
+                                >
                                   {task.collectionName}
+                                  {task.collections && task.collections.length > 1
+                                    ? ` +${task.collections.length - 1}`
+                                    : ''}
                                 </span>
                               )}
                             </div>

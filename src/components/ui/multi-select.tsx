@@ -18,10 +18,15 @@ export interface MultiSelectProps {
   emptyText?: string;
   className?: string;
   ariaLabel?: string;
+  triggerId?: string;
+  size?: 'sm' | 'default';
+  minSelected?: number;
+  summaryFormat?: 'count' | 'first-plus';
+  footer?: React.ReactNode;
 }
 
 /**
- * Compact multi-select dropdown designed for filter popovers without nested portal conflicts.
+ * Compact multi-select dropdown designed for filter popovers and dialogs without nested portal conflicts.
  */
 export function MultiSelect({
   options,
@@ -31,6 +36,11 @@ export function MultiSelect({
   emptyText = 'No options available',
   className,
   ariaLabel,
+  triggerId,
+  size = 'sm',
+  minSelected = 0,
+  summaryFormat = 'count',
+  footer,
 }: MultiSelectProps) {
   const [open, setOpen] = React.useState(false);
   const listboxId = React.useId();
@@ -42,6 +52,7 @@ export function MultiSelect({
 
   const toggleValue = (optionValue: string) => {
     if (value.includes(optionValue)) {
+      if (value.length <= minSelected) return;
       onChange(value.filter(v => v !== optionValue));
     } else {
       onChange([...value, optionValue]);
@@ -51,13 +62,17 @@ export function MultiSelect({
   return (
     <div className={cn('w-full min-w-0', className)}>
       <button
+        id={triggerId}
         type="button"
         role="combobox"
         aria-expanded={open}
         aria-controls={listboxId}
         aria-label={ariaLabel ?? placeholder}
         onClick={() => setOpen(prev => !prev)}
-        className="flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-full border border-input bg-background px-3 text-xs text-foreground shadow-2xs transition-colors hover:bg-muted/30 focus:outline-none focus:ring-2 focus:ring-ring/40 focus:border-ring cursor-pointer"
+        className={cn(
+          'flex w-full min-w-0 items-center justify-between gap-2 rounded-full border border-input bg-background text-foreground shadow-2xs transition-colors hover:bg-muted/30 focus:outline-none focus:ring-2 focus:ring-ring/40 focus:border-ring cursor-pointer',
+          size === 'default' ? 'h-9 px-3.5 text-sm' : 'h-8 px-3 text-xs'
+        )}
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
           {selectedOptions.length === 0 ? (
@@ -70,7 +85,11 @@ export function MultiSelect({
               <span className="truncate">{selectedOptions[0].label}</span>
             </>
           ) : (
-            <span className="truncate font-medium">{selectedOptions.length} selected</span>
+            <span className="truncate font-medium">
+              {summaryFormat === 'first-plus'
+                ? `${selectedOptions[0].label} +${selectedOptions.length - 1}`
+                : `${selectedOptions.length} selected`}
+            </span>
           )}
         </span>
 
@@ -87,13 +106,15 @@ export function MultiSelect({
           {selectedOptions.length > 0 && (
             <div className="flex items-center justify-between border-b border-border/60 px-2 py-1 text-[11px] text-muted-foreground">
               <span className="tabular-nums">{selectedOptions.length} selected</span>
-              <button
-                type="button"
-                onClick={() => onChange([])}
-                className="font-medium text-foreground underline-offset-4 hover:underline cursor-pointer"
-              >
-                Clear
-              </button>
+              {minSelected === 0 && (
+                <button
+                  type="button"
+                  onClick={() => onChange([])}
+                  className="font-medium text-foreground underline-offset-4 hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
             </div>
           )}
 
@@ -110,21 +131,23 @@ export function MultiSelect({
             >
               {options.map(option => {
                 const checked = value.includes(option.value);
+                const disableUncheck = checked && value.length <= minSelected;
                 return (
                   <button
                     key={option.value}
                     type="button"
                     role="option"
                     aria-selected={checked}
+                    disabled={disableUncheck}
                     onClick={() => toggleValue(option.value)}
                     className={cn(
-                      'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/70 cursor-pointer',
+                      'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/70 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
                       checked && 'bg-muted/50 font-medium text-foreground'
                     )}
                   >
                     <span
                       className={cn(
-                        'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors',
+                        'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border transition-colors',
                         checked
                           ? 'border-primary bg-primary text-primary-foreground'
                           : 'border-input bg-background'
@@ -139,6 +162,8 @@ export function MultiSelect({
               })}
             </div>
           )}
+
+          {footer && <div className="mt-1 border-t border-border/60 pt-1">{footer}</div>}
         </div>
       )}
     </div>

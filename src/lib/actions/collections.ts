@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import type { Prisma } from '@/generated/prisma/client';
 import { getPrisma, getPrismaErrorCode } from '@/lib/db/prisma';
 import { requireActionUser } from '@/lib/auth/session';
 import { collectionSchema, type CollectionInput } from '@/lib/validations/collection';
@@ -147,19 +148,15 @@ export async function updateCollectionAction(
 
 export async function deleteCollectionAction(
   id: string
-): Promise<ActionResult<{ movedCount: number }>> {
+): Promise<ActionResult<{ movedCount: number; removedFromCount?: number }>> {
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
-    const [target, existingUncategorized] = await Promise.all([
+    const [target, existingUncategorized, memberLinks] = await Promise.all([
       prisma.collection.findFirst({
         where: { id, userId: user.id },
-        select: {
-          id: true,
-          name: true,
-          _count: { select: { savedLinks: true } },
-        },
+        select: { id: true, name: true },
       }),
       prisma.collection.findFirst({
         where: {
@@ -168,15 +165,28 @@ export async function deleteCollectionAction(
         },
         select: { id: true },
       }),
+      prisma.savedLink.findMany({
+        where: {
+          userId: user.id,
+          OR: [{ collectionId: id }, { linkCollections: { some: { collectionId: id } } }],
+        },
+        select: {
+          id: true,
+          collectionId: true,
+          linkCollections: {
+            select: { collectionId: true },
+            orderBy: { createdAt: 'asc' },
+          },
+        },
+      }),
     ]);
 
     if (!target) {
       return { success: false, error: 'Collection not found.' };
     }
 
-    const itemCount = target._count.savedLinks;
     if (target.name.toLowerCase() === 'uncategorized') {
-      if (itemCount > 0) {
+      if (memberLinks.length > 0) {
         return {
           success: false,
           error:
@@ -185,38 +195,79 @@ export async function deleteCollectionAction(
       }
       await prisma.collection.delete({ where: { id } });
       revalidateAllViews();
-      return { success: true, data: { movedCount: 0 } };
+      return { success: true, data: { movedCount: 0, removedFromCount: 0 } };
     }
 
-    if (itemCount === 0) {
+    if (memberLinks.length === 0) {
       await prisma.collection.delete({ where: { id } });
       revalidateAllViews();
-      return { success: true, data: { movedCount: 0 } };
+      return { success: true, data: { movedCount: 0, removedFromCount: 0 } };
     }
 
-    const uncategorized =
-      existingUncategorized ??
-      (await prisma.collection.create({
-        data: {
-          userId: user.id,
-          name: 'Uncategorized',
-          description: 'Quick captures and links waiting to be organized.',
-          icon: 'Inbox',
-          color: '#64748B',
-        },
-        select: { id: true },
-      }));
+    const soloLinks: Array<{ id: string }> = [];
+    const primaryReassigns: Array<{ id: string; nextPrimaryId: string }> = [];
+    let removedFromCount = 0;
 
-    const [moveRes] = await prisma.$transaction([
-      prisma.savedLink.updateMany({
-        where: { collectionId: id, userId: user.id },
-        data: { collectionId: uncategorized.id },
-      }),
-      prisma.collection.delete({ where: { id } }),
-    ]);
+    for (const link of memberLinks) {
+      const otherCollectionIds = Array.from(
+        new Set(link.linkCollections.map(lc => lc.collectionId).filter(cid => cid !== id))
+      );
+      if (otherCollectionIds.length === 0) {
+        soloLinks.push({ id: link.id });
+      } else {
+        removedFromCount += 1;
+        if (link.collectionId === id) {
+          primaryReassigns.push({ id: link.id, nextPrimaryId: otherCollectionIds[0] });
+        }
+      }
+    }
+
+    const txOps: Prisma.PrismaPromise<unknown>[] = [];
+
+    if (soloLinks.length > 0) {
+      const uncategorized =
+        existingUncategorized ??
+        (await prisma.collection.create({
+          data: {
+            userId: user.id,
+            name: 'Uncategorized',
+            description: 'Quick captures and links waiting to be organized.',
+            icon: 'Inbox',
+            color: '#64748B',
+          },
+          select: { id: true },
+        }));
+
+      const soloIds = soloLinks.map(l => l.id);
+      txOps.push(
+        prisma.savedLink.updateMany({
+          where: { id: { in: soloIds }, userId: user.id },
+          data: { collectionId: uncategorized.id },
+        }),
+        prisma.linkCollection.createMany({
+          data: soloIds.map(linkId => ({ linkId, collectionId: uncategorized.id })),
+          skipDuplicates: true,
+        })
+      );
+    }
+
+    for (const reassign of primaryReassigns) {
+      txOps.push(
+        prisma.savedLink.update({
+          where: { id: reassign.id },
+          data: { collectionId: reassign.nextPrimaryId },
+        })
+      );
+    }
+
+    txOps.push(prisma.collection.delete({ where: { id } }));
+    await prisma.$transaction(txOps);
 
     revalidateAllViews();
-    return { success: true, data: { movedCount: moveRes.count } };
+    return {
+      success: true,
+      data: { movedCount: soloLinks.length, removedFromCount },
+    };
   } catch (error) {
     console.error('Delete collection error:', error);
     return {

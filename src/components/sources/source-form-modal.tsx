@@ -171,7 +171,7 @@ function SourceFormModalInner({
                   <CollectionIcon name={icon} className="h-4 w-4" style={{ color }} />
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="start" sideOffset={6} className="no-scrollbar w-[312px] p-2.5">
+              <PopoverContent align="start" sideOffset={6} className="no-scrollbar w-78 p-2.5">
                 <div className="relative mb-2">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -338,7 +338,7 @@ export function SourceFormModal({
 }: SourceFormModalProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="no-scrollbar sm:max-w-[440px]">
+      <DialogContent className="no-scrollbar sm:max-w-110">
         {open ? (
           <SourceFormModalInner
             key={editingSource?.id ?? 'new'}
