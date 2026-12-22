@@ -6,6 +6,22 @@ export interface ApiResponse<TData = unknown> {
   success: boolean;
   data?: TData;
   error?: string;
+  code?: string;
+  existingLinkId?: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  existingLinkId?: string;
+
+  constructor(message: string, opts: { status: number; code?: string; existingLinkId?: string }) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = opts.status;
+    this.code = opts.code;
+    this.existingLinkId = opts.existingLinkId;
+  }
 }
 
 type QueryParams = Record<string, string | number | boolean | undefined | null>;
@@ -45,7 +61,11 @@ export async function apiClient<TData = unknown>(
   }));
 
   if (!response.ok || !body.success) {
-    throw new Error(body.error || `Request failed with status ${response.status}`);
+    throw new ApiError(body.error || `Request failed with status ${response.status}`, {
+      status: response.status,
+      code: body.code,
+      existingLinkId: body.existingLinkId,
+    });
   }
 
   return body;

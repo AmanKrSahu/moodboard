@@ -141,8 +141,10 @@ export async function createLinkAction(
 
   const normalizedTags = parsed.data.tags ? normalizeTagNames(parsed.data.tags) : [];
 
+  let currentUserId: string | null = null;
   try {
     const user = await requireActionUser();
+    currentUserId = user.id;
     const prisma = getPrisma();
 
     // Run independent validation reads and tag lookup in parallel (1 RTT)
@@ -210,8 +212,18 @@ export async function createLinkAction(
   } catch (error) {
     const code = getPrismaErrorCode(error);
     if (code === 'P2002' || code === '23505') {
+      const existing = currentUserId
+        ? await getPrisma()
+            .savedLink.findFirst({
+              where: { userId: currentUserId, url: normalized.normalizedUrl },
+              select: { id: true },
+            })
+            .catch(() => null)
+        : null;
       return {
         success: false,
+        code: 'DUPLICATE_URL',
+        ...(existing ? { existingLinkId: existing.id } : {}),
         error: 'This URL is already saved in your library.',
       };
     }

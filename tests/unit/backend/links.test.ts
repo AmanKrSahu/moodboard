@@ -156,9 +156,10 @@ describe('Link server actions (DB-optimized)', () => {
     });
   });
 
-  it('returns an error on duplicate URL during create', async () => {
+  it('returns duplicate metadata and existing link id on duplicate URL during create', async () => {
     mockCollectionFindMany.mockResolvedValue([{ id: TEST_IDS.collectionId }]);
     mockSavedLinkCreate.mockRejectedValue(new Error('Unique violation'));
+    mockSavedLinkFindFirst.mockResolvedValue({ id: TEST_IDS.linkId });
     mockGetPrismaErrorCode.mockReturnValue('P2002');
 
     const res = await createLinkAction({
@@ -172,6 +173,8 @@ describe('Link server actions (DB-optimized)', () => {
 
     expect(res).toEqual({
       success: false,
+      code: 'DUPLICATE_URL',
+      existingLinkId: TEST_IDS.linkId,
       error: 'This URL is already saved in your library.',
     });
   });

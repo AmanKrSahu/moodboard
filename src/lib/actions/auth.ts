@@ -9,6 +9,8 @@ import { changePasswordSchema } from '@/lib/validations/auth';
 export interface ActionResult<T = undefined> {
   success: boolean;
   error?: string;
+  code?: string;
+  existingLinkId?: string;
   data?: T;
 }
 

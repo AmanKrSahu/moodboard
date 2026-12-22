@@ -265,6 +265,13 @@ export function VaultActionsProvider({
         editingLink={editingLink}
         defaultCollectionId={defaultCollectionId}
         quickMode={linkQuickMode}
+        existingLinks={linksRes?.data}
+        onOpenExistingLink={existing => {
+          setEditingLink(existing);
+          setLinkQuickMode(false);
+          setDefaultCollectionId(existing.collectionId);
+          setLinkModalOpen(true);
+        }}
         onSuccess={linkCreatedCb.fn}
       />
 
