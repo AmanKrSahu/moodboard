@@ -171,13 +171,17 @@ export function LinkBrowser({
     const now = new Date();
 
     const list = links.filter(link => {
-      if (fixedCollectionId && link.collectionId !== fixedCollectionId) {
+      const linkCollectionIds =
+        link.collections && link.collections.length > 0
+          ? link.collections.map(c => c.id)
+          : [link.collectionId];
+      if (fixedCollectionId && !linkCollectionIds.includes(fixedCollectionId)) {
         return false;
       }
       if (
         !fixedCollectionId &&
         activeCollectionFilters.length > 0 &&
-        !activeCollectionFilters.includes(link.collectionId)
+        !activeCollectionFilters.some(cid => linkCollectionIds.includes(cid))
       ) {
         return false;
       }
@@ -221,6 +225,7 @@ export function LinkBrowser({
           link.sourceType,
           link.notes ?? '',
           link.collectionName,
+          ...(link.collections?.map(c => c.name) ?? []),
           ...link.tags.map(t => t.name),
           ...link.tasks.map(tk => tk.title),
         ]

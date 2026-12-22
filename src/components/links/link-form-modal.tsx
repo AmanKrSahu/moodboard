@@ -45,6 +45,7 @@ import {
 import { CollectionIcon } from '@/components/collections/collection-icon';
 import { MarkdownNotesEditor } from '@/components/links/markdown-notes';
 import { LinkThumbnail, SourceTypeIcon } from '@/components/links/link-thumbnail';
+import { MultiSelect, type MultiSelectOption } from '@/components/ui/multi-select';
 
 function LinkFormModalInner({
   onClose,
@@ -82,8 +83,37 @@ function LinkFormModalInner({
     editingLink?.sourceType ?? 'video'
   );
   const [manualTypeChosen, setManualTypeChosen] = React.useState(Boolean(editingLink));
-  const [collectionId, setCollectionId] = React.useState(
-    editingLink?.collectionId ?? fallbackCollectionId
+  const [collectionIds, setCollectionIds] = React.useState<string[]>(() => {
+    if (editingLink) {
+      const existingIds =
+        editingLink.collections && editingLink.collections.length > 0
+          ? editingLink.collections.map(c => c.id)
+          : editingLink.collectionId
+            ? [editingLink.collectionId]
+            : [];
+      return Array.from(new Set(existingIds));
+    }
+    return fallbackCollectionId ? [fallbackCollectionId] : [];
+  });
+
+  const collectionOptions = React.useMemo<MultiSelectOption[]>(
+    () =>
+      collections.map(col => ({
+        value: col.id,
+        label: col.name,
+        icon: (
+          <CollectionIcon name={col.icon} className="h-3.5 w-3.5" style={{ color: col.color }} />
+        ),
+      })),
+    [collections]
+  );
+
+  const selectedCollections = React.useMemo(
+    () =>
+      collectionIds
+        .map(id => collections.find(col => col.id === id))
+        .filter((col): col is Collection => Boolean(col)),
+    [collectionIds, collections]
   );
   const [title, setTitle] = React.useState(editingLink?.title ?? '');
   const [description, setDescription] = React.useState(editingLink?.description ?? '');
@@ -303,11 +333,12 @@ function LinkFormModalInner({
     e.preventDefault();
     setErrorMsg(null);
 
-    if (!collectionId) {
-      setErrorMsg('Please create or select a collection first.');
+    if (collectionIds.length === 0) {
+      setErrorMsg('Please select at least one collection.');
       return;
     }
 
+    const primaryCollectionId = collectionIds[0];
     const pendingTag = tagDraft.trim().toLowerCase();
     const finalTags =
       pendingTag && pendingTag.length <= 32
@@ -322,7 +353,8 @@ function LinkFormModalInner({
           url,
           sourceType,
           sourceId,
-          collectionId,
+          collectionId: primaryCollectionId,
+          collectionIds,
           title,
           description: description || undefined,
           notes,
@@ -336,7 +368,8 @@ function LinkFormModalInner({
           url,
           sourceType,
           sourceId,
-          collectionId,
+          collectionId: primaryCollectionId,
+          collectionIds,
           title,
           description: description || undefined,
           notes,
@@ -575,53 +608,68 @@ function LinkFormModalInner({
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="link-collection" required>
-            Collection
+          <Label htmlFor="link-collections" required>
+            Collections
           </Label>
-          <Select
-            value={collectionId}
-            onValueChange={val => {
-              if (val === '__new__') {
-                vaultActions?.openCreateCollectionAndSelect(newCollectionId => {
-                  if (newCollectionId) {
-                    setCollectionId(newCollectionId);
-                    setErrorMsg(null);
-                  }
-                });
-                return;
-              }
-              setCollectionId(val);
+          <MultiSelect
+            triggerId="link-collections"
+            size="default"
+            summaryFormat="first-plus"
+            ariaLabel="Collections"
+            options={collectionOptions}
+            value={collectionIds}
+            onChange={nextIds => {
+              setCollectionIds(nextIds);
+              if (nextIds.length > 0) setErrorMsg(null);
             }}
-          >
-            <SelectTrigger id="link-collection">
-              <SelectValue placeholder="Choose a collection" />
-            </SelectTrigger>
-            <SelectContent>
-              {collections.map(col => (
-                <SelectItem key={col.id} value={col.id}>
-                  <span className="flex w-full min-w-0 items-center gap-2">
-                    <CollectionIcon
-                      name={col.icon}
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{ color: col.color }}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{col.name}</span>
-                  </span>
-                </SelectItem>
+            placeholder="Choose collections"
+            emptyText="No collections yet"
+            footer={
+              vaultActions ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    vaultActions.openCreateCollectionAndSelect(newCollectionId => {
+                      if (newCollectionId) {
+                        setCollectionIds(prev => Array.from(new Set([...prev, newCollectionId])));
+                        setErrorMsg(null);
+                      }
+                    })
+                  }
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+                >
+                  <LibraryBig className="h-3.5 w-3.5 shrink-0" />
+                  <span>New collection</span>
+                </button>
+              ) : undefined
+            }
+          />
+          {selectedCollections.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {selectedCollections.map(col => (
+                <span
+                  key={col.id}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground"
+                >
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: col.color }}
+                  />
+                  <span className="max-w-36 truncate">{col.name}</span>
+                  {selectedCollections.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setCollectionIds(prev => prev.filter(id => id !== col.id))}
+                      aria-label={`Remove from ${col.name}`}
+                      className="cursor-pointer rounded-full text-muted-foreground transition-colors hover:text-destructive"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
               ))}
-              {vaultActions && (
-                <>
-                  {collections.length > 0 && <SelectSeparator />}
-                  <SelectItem value="__new__" className="font-medium text-foreground">
-                    <span className="flex items-center gap-2">
-                      <LibraryBig className="h-3.5 w-3.5 shrink-0" />
-                      <span>New collection</span>
-                    </span>
-                  </SelectItem>
-                </>
-              )}
-            </SelectContent>
-          </Select>
+            </div>
+          )}
         </div>
 
         {quickMode && !isEditing && (

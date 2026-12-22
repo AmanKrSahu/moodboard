@@ -12,6 +12,14 @@ const mockLink: SavedLink = {
   collectionName: 'Scientific Theory',
   collectionColor: '#F59E0B',
   collectionIcon: 'Lightbulb',
+  collections: [
+    {
+      id: 'col-1',
+      name: 'Scientific Theory',
+      color: '#F59E0B',
+      icon: 'Lightbulb',
+    },
+  ],
   sourceId: 'src-ig',
   sourceName: 'Instagram',
   sourceIcon: 'Camera',

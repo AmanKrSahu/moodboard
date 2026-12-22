@@ -188,9 +188,12 @@ export function useCollectionMutations() {
       return res;
     },
     deleteCollection: async (id: string) => {
-      const res = await apiClient<{ movedCount: number }>(`/api/collections/${id}`, {
-        method: 'DELETE',
-      });
+      const res = await apiClient<{ movedCount: number; removedFromCount?: number }>(
+        `/api/collections/${id}`,
+        {
+          method: 'DELETE',
+        }
+      );
       await invalidate();
       return res;
     },
@@ -221,6 +224,14 @@ export function useLinkMutations() {
       const res = await apiClient(`/api/links/${id}`, {
         method: 'PATCH',
         body: JSON.stringify({ action: 'notes', notes }),
+      });
+      await invalidate();
+      return res;
+    },
+    setLinkCollections: async (id: string, collectionIds: string[]) => {
+      const res = await apiClient(`/api/links/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'collections', collectionIds }),
       });
       await invalidate();
       return res;

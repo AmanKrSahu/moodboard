@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { formatDistanceToNow } from 'date-fns';
 import {
   ArrowUpRight,
+  Check,
   CircleFadingPlus,
   Ellipsis,
   Heart,
@@ -40,14 +41,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { LinkThumbnail, ThumbnailPlayButton } from '@/components/links/link-thumbnail';
 
 export function LinkCard({
@@ -66,7 +59,31 @@ export function LinkCard({
     openCreateTask,
     openCreateCollectionAndSelect,
   } = useVaultActions();
-  const { toggleFavoriteLink, togglePinLink, moveLinkCollection, deleteLink } = useLinkMutations();
+  const { toggleFavoriteLink, togglePinLink, setLinkCollections, deleteLink } = useLinkMutations();
+
+  const linkCollections = React.useMemo(
+    () =>
+      link.collections && link.collections.length > 0
+        ? link.collections
+        : [
+            {
+              id: link.collectionId,
+              name: link.collectionName,
+              color: link.collectionColor,
+              icon: link.collectionIcon,
+            },
+          ],
+    [
+      link.collections,
+      link.collectionId,
+      link.collectionName,
+      link.collectionColor,
+      link.collectionIcon,
+    ]
+  );
+  const primaryCollection = linkCollections[0];
+  const extraCollectionsCount = Math.max(0, linkCollections.length - 1);
+  const allCollectionNames = linkCollections.map(c => c.name).join(', ');
 
   const [favOverride, setFavOverride] = React.useState<{
     forProp: boolean;
@@ -82,8 +99,10 @@ export function LinkCard({
   const optimisticPin =
     pinOverride && pinOverride.forProp === link.isPinned ? pinOverride.value : link.isPinned;
 
-  const [moveOpen, setMoveOpen] = React.useState(false);
-  const [targetCollectionId, setTargetCollectionId] = React.useState(link.collectionId);
+  const [collectionsOpen, setCollectionsOpen] = React.useState(false);
+  const [selectedCollectionIds, setSelectedCollectionIds] = React.useState<string[]>(() =>
+    linkCollections.map(c => c.id)
+  );
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [failedThumbUrl, setFailedThumbUrl] = React.useState<string | null>(null);
@@ -122,18 +141,36 @@ export function LinkCard({
     }
   };
 
-  const handleMoveCollection = async () => {
-    if (!targetCollectionId || targetCollectionId === link.collectionId) {
-      setMoveOpen(false);
+  const toggleSelectedCollection = (id: string) => {
+    setSelectedCollectionIds(prev => {
+      if (prev.includes(id)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter(item => item !== id);
+      }
+      return [...prev, id];
+    });
+  };
+
+  const handleSaveCollections = async () => {
+    if (selectedCollectionIds.length === 0) {
+      toast.error('Please keep at least one collection selected.');
+      return;
+    }
+    const currentSet = new Set(linkCollections.map(c => c.id));
+    const unchanged =
+      currentSet.size === selectedCollectionIds.length &&
+      selectedCollectionIds.every(id => currentSet.has(id));
+    if (unchanged) {
+      setCollectionsOpen(false);
       return;
     }
     setBusy(true);
     try {
-      await moveLinkCollection(link.id, targetCollectionId);
-      toast.success('Moved to collection');
-      setMoveOpen(false);
+      await setLinkCollections(link.id, selectedCollectionIds);
+      toast.success('Collections updated');
+      setCollectionsOpen(false);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to move link.');
+      toast.error(error instanceof Error ? error.message : 'Failed to update collections.');
     } finally {
       setBusy(false);
     }
@@ -194,12 +231,12 @@ export function LinkCard({
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {
-            setTargetCollectionId(link.collectionId);
-            setMoveOpen(true);
+            setSelectedCollectionIds(linkCollections.map(c => c.id));
+            setCollectionsOpen(true);
           }}
         >
           <LibraryBig className="h-4 w-4" />
-          Move collection
+          Manage collections
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={handleTogglePin}>
           <Pin className={cn('h-4 w-4', optimisticPin && 'fill-amber-500 text-amber-500')} />
@@ -223,55 +260,74 @@ export function LinkCard({
 
   const dialogs = (
     <>
-      <Dialog open={moveOpen} onOpenChange={setMoveOpen}>
+      <Dialog open={collectionsOpen} onOpenChange={setCollectionsOpen}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>Move link</DialogTitle>
+            <DialogTitle>Manage collections</DialogTitle>
             <DialogDescription className="truncate">{displayTitle}</DialogDescription>
           </DialogHeader>
-          <Select
-            value={targetCollectionId}
-            onValueChange={val => {
-              if (val === '__new__') {
-                openCreateCollectionAndSelect(newId => {
-                  if (newId) setTargetCollectionId(newId);
-                });
-                return;
-              }
-              setTargetCollectionId(val);
-            }}
+          <div
+            role="listbox"
+            aria-multiselectable="true"
+            aria-label="Collections"
+            className="no-scrollbar max-h-64 space-y-1 overflow-y-auto py-1"
           >
-            <SelectTrigger>
-              <SelectValue placeholder="Choose collection" />
-            </SelectTrigger>
-            <SelectContent>
-              {collections.map(c => (
-                <SelectItem key={c.id} value={c.id}>
-                  <span className="flex w-full min-w-0 items-center gap-2">
-                    <CollectionIcon
-                      name={c.icon}
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{ color: c.color }}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{c.name}</span>
+            {collections.map(c => {
+              const checked = selectedCollectionIds.includes(c.id);
+              const disableUncheck = checked && selectedCollectionIds.length <= 1;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="option"
+                  aria-selected={checked}
+                  disabled={disableUncheck}
+                  onClick={() => toggleSelectedCollection(c.id)}
+                  className={cn(
+                    'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-muted/70 disabled:cursor-not-allowed disabled:opacity-60',
+                    checked && 'bg-muted/50 font-medium text-foreground'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'flex h-4 w-4 shrink-0 items-center justify-center rounded-lg border transition-colors',
+                      checked
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-input bg-background'
+                    )}
+                  >
+                    {checked && <Check className="h-3 w-3" />}
                   </span>
-                </SelectItem>
-              ))}
-              {collections.length > 0 && <SelectSeparator />}
-              <SelectItem value="__new__" className="font-medium text-foreground">
-                <span className="flex items-center gap-2">
-                  <LibraryBig className="h-3.5 w-3.5 shrink-0" />
-                  <span>New collection</span>
-                </span>
-              </SelectItem>
-            </SelectContent>
-          </Select>
+                  <CollectionIcon
+                    name={c.icon}
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: c.color }}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              openCreateCollectionAndSelect(newId => {
+                if (newId) {
+                  setSelectedCollectionIds(prev => Array.from(new Set([...prev, newId])));
+                }
+              })
+            }
+            className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border px-2.5 py-2 text-xs font-medium text-foreground transition-colors hover:bg-muted/50"
+          >
+            <LibraryBig className="h-3.5 w-3.5 shrink-0" />
+            <span>New collection</span>
+          </button>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setMoveOpen(false)}>
+            <Button type="button" variant="outline" onClick={() => setCollectionsOpen(false)}>
               Cancel
             </Button>
-            <Button type="button" onClick={handleMoveCollection} disabled={busy}>
-              {busy ? 'Moving...' : 'Move'}
+            <Button type="button" onClick={handleSaveCollections} disabled={busy}>
+              {busy ? 'Saving...' : 'Save'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -362,14 +418,20 @@ export function LinkCard({
               </span>
               <span aria-hidden="true">·</span>
               <Link
-                href={`/collections/${link.collectionId}`}
+                href={`/collections/${primaryCollection.id}`}
+                title={allCollectionNames}
                 className="inline-flex min-w-0 items-center gap-1.5 transition-colors hover:text-foreground"
               >
                 <span
                   className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: link.collectionColor }}
+                  style={{ backgroundColor: primaryCollection.color }}
                 />
-                <span className="max-w-35 truncate sm:max-w-50">{link.collectionName}</span>
+                <span className="max-w-35 truncate sm:max-w-50">{primaryCollection.name}</span>
+                {extraCollectionsCount > 0 && (
+                  <span className="shrink-0 rounded-full bg-secondary px-1.5 text-[10px] font-medium text-secondary-foreground tabular-nums">
+                    +{extraCollectionsCount}
+                  </span>
+                )}
               </Link>
               <span aria-hidden="true">·</span>
               <span className="shrink-0 tabular-nums">{savedAgo}</span>
@@ -552,6 +614,7 @@ export function LinkCard({
               {displayTitle}
             </Link>
             <div
+              title={allCollectionNames}
               className={cn(
                 'mt-1.5 flex items-center gap-1.5 text-[11px]',
                 hasThumbnail ? 'text-white/75' : 'text-muted-foreground'
@@ -559,9 +622,21 @@ export function LinkCard({
             >
               <span
                 className="h-2 w-2 shrink-0 rounded-full"
-                style={{ backgroundColor: link.collectionColor }}
+                style={{ backgroundColor: primaryCollection.color }}
               />
-              <span className="truncate">{link.collectionName}</span>
+              <span className="truncate">{primaryCollection.name}</span>
+              {extraCollectionsCount > 0 && (
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full px-1.5 text-[10px] font-medium tabular-nums',
+                    hasThumbnail
+                      ? 'bg-white/20 text-white'
+                      : 'bg-secondary text-secondary-foreground'
+                  )}
+                >
+                  +{extraCollectionsCount}
+                </span>
+              )}
               <span aria-hidden="true">·</span>
               <span className="shrink-0 tabular-nums">{savedAgo}</span>
             </div>

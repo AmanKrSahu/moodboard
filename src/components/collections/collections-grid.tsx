@@ -59,13 +59,16 @@ export function CollectionsGrid({ collections }: { collections: Collection[] }) 
     try {
       const res = await deleteCollection(deleting.id);
       const moved = res.data?.movedCount ?? 0;
-      toast.success(
-        moved > 0
-          ? `Deleted "${deleting.name}" and moved ${moved} link${
-              moved === 1 ? '' : 's'
-            } to Uncategorized`
-          : `Deleted "${deleting.name}"`
-      );
+      const removed = res.data?.removedFromCount ?? 0;
+      const message =
+        moved > 0 && removed > 0
+          ? `Deleted "${deleting.name}": moved ${moved} solo link${moved === 1 ? '' : 's'} to Uncategorized and unlinked ${removed} shared link${removed === 1 ? '' : 's'}`
+          : moved > 0
+            ? `Deleted "${deleting.name}" and moved ${moved} link${moved === 1 ? '' : 's'} to Uncategorized`
+            : removed > 0
+              ? `Deleted "${deleting.name}" (${removed} link${removed === 1 ? '' : 's'} kept in other collections)`
+              : `Deleted "${deleting.name}"`;
+      toast.success(message);
       setDeleting(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to delete collection.');
@@ -235,9 +238,7 @@ export function CollectionsGrid({ collections }: { collections: Collection[] }) 
               {deleting && deleting.itemCount > 0
                 ? deleting.name.toLowerCase() === 'uncategorized'
                   ? 'Move all links out of Uncategorized before deleting it.'
-                  : `"${deleting.name}" will be deleted. Its ${deleting.itemCount} link${
-                      deleting.itemCount === 1 ? '' : 's'
-                    } will move to Uncategorized.`
+                  : `"${deleting.name}" will be deleted. Links only in this collection will move to Uncategorized; links also saved in other collections will stay there.`
                 : `Delete "${deleting?.name}" permanently?`}
             </DialogDescription>
           </DialogHeader>

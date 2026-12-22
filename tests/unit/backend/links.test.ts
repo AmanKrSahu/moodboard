@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockRequireActionUser = vi.fn();
-const mockCollectionFindFirst = vi.fn();
+const mockCollectionFindMany = vi.fn();
+const mockLinkCollectionDeleteMany = vi.fn();
+const mockLinkCollectionCreateMany = vi.fn();
 const mockSourceFindFirst = vi.fn();
 const mockTagFindMany = vi.fn();
 const mockTagCreateManyAndReturn = vi.fn();
@@ -19,7 +21,11 @@ const mockGetPrismaErrorCode = vi.fn();
 
 const mockPrisma = {
   collection: {
-    findFirst: (...args: unknown[]) => mockCollectionFindFirst(...args),
+    findMany: (...args: unknown[]) => mockCollectionFindMany(...args),
+  },
+  linkCollection: {
+    deleteMany: (...args: unknown[]) => mockLinkCollectionDeleteMany(...args),
+    createMany: (...args: unknown[]) => mockLinkCollectionCreateMany(...args),
   },
   source: {
     findFirst: (...args: unknown[]) => mockSourceFindFirst(...args),
@@ -64,6 +70,7 @@ import {
   createLinkAction,
   deleteLinkAction,
   moveLinkCollectionAction,
+  setLinkCollectionsAction,
   toggleFavoriteLinkAction,
   togglePinLinkAction,
   updateLinkAction,
@@ -85,8 +92,11 @@ describe('Link server actions (DB-optimized)', () => {
     });
   });
 
-  it('creates a link with batched tags without opening an interactive transaction', async () => {
-    mockCollectionFindFirst.mockResolvedValue({ id: TEST_IDS.collectionId });
+  it('creates a link across multiple collections with batched tags without opening an interactive transaction', async () => {
+    mockCollectionFindMany.mockResolvedValue([
+      { id: TEST_IDS.collectionId },
+      { id: SECOND_COLLECTION_ID },
+    ]);
     mockSourceFindFirst.mockResolvedValue({ id: TEST_IDS.sourceId });
     mockTagFindMany.mockResolvedValue([{ id: 'tag-existing', name: 'AI' }]);
     mockTagCreateManyAndReturn.mockResolvedValue([{ id: 'tag-new' }]);
@@ -95,6 +105,7 @@ describe('Link server actions (DB-optimized)', () => {
     const res = await createLinkAction({
       url: SAMPLE_SOURCE_URLS.igWithTracking,
       collectionId: TEST_IDS.collectionId,
+      collectionIds: [TEST_IDS.collectionId, SECOND_COLLECTION_ID],
       sourceId: TEST_IDS.sourceId,
       sourceType: 'video',
       title: 'Great reel',
@@ -105,6 +116,13 @@ describe('Link server actions (DB-optimized)', () => {
 
     expect(res).toEqual({ success: true, data: { id: TEST_IDS.linkId } });
     expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockCollectionFindMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: [TEST_IDS.collectionId, SECOND_COLLECTION_ID] },
+        userId: TEST_IDS.userId,
+      },
+      select: { id: true },
+    });
     expect(mockTagFindMany).toHaveBeenCalledWith({
       where: {
         userId: TEST_IDS.userId,
@@ -121,6 +139,12 @@ describe('Link server actions (DB-optimized)', () => {
         userId: TEST_IDS.userId,
         collectionId: TEST_IDS.collectionId,
         sourceId: TEST_IDS.sourceId,
+        linkCollections: {
+          createMany: {
+            data: [{ collectionId: TEST_IDS.collectionId }, { collectionId: SECOND_COLLECTION_ID }],
+            skipDuplicates: true,
+          },
+        },
         linkTags: {
           createMany: {
             data: [{ tagId: 'tag-existing' }, { tagId: 'tag-new' }],
@@ -133,7 +157,7 @@ describe('Link server actions (DB-optimized)', () => {
   });
 
   it('returns an error on duplicate URL during create', async () => {
-    mockCollectionFindFirst.mockResolvedValue({ id: TEST_IDS.collectionId });
+    mockCollectionFindMany.mockResolvedValue([{ id: TEST_IDS.collectionId }]);
     mockSavedLinkCreate.mockRejectedValue(new Error('Unique violation'));
     mockGetPrismaErrorCode.mockReturnValue('P2002');
 
@@ -153,7 +177,7 @@ describe('Link server actions (DB-optimized)', () => {
   });
 
   it('rejects non-existent collection or source before inserting', async () => {
-    mockCollectionFindFirst.mockResolvedValue(null);
+    mockCollectionFindMany.mockResolvedValue([]);
     const missingCol = await createLinkAction({
       url: SAMPLE_SOURCE_URLS.igCanonical,
       collectionId: TEST_IDS.collectionId,
@@ -168,7 +192,7 @@ describe('Link server actions (DB-optimized)', () => {
     });
     expect(mockSavedLinkCreate).not.toHaveBeenCalled();
 
-    mockCollectionFindFirst.mockResolvedValue({ id: TEST_IDS.collectionId });
+    mockCollectionFindMany.mockResolvedValue([{ id: TEST_IDS.collectionId }]);
     mockSourceFindFirst.mockResolvedValue(null);
     const missingSrc = await createLinkAction({
       url: SAMPLE_SOURCE_URLS.igCanonical,
@@ -186,20 +210,23 @@ describe('Link server actions (DB-optimized)', () => {
     expect(mockSavedLinkCreate).not.toHaveBeenCalled();
   });
 
-  it('updates link tags with a batch array transaction and clears pin on collection move', async () => {
+  it('updates link collections and tags with a batch array transaction and clears pin when previous primary is removed', async () => {
     mockSavedLinkFindFirst.mockResolvedValue({
       id: TEST_IDS.linkId,
       collectionId: TEST_IDS.collectionId,
+      linkCollections: [{ collectionId: TEST_IDS.collectionId }],
     });
-    mockCollectionFindFirst.mockResolvedValue({ id: SECOND_COLLECTION_ID });
+    mockCollectionFindMany.mockResolvedValue([{ id: SECOND_COLLECTION_ID }]);
     mockTagFindMany.mockResolvedValue([{ id: 'tag-1', name: 'productivity' }]);
     mockSavedLinkUpdate.mockResolvedValue({ id: TEST_IDS.linkId });
+    mockLinkCollectionDeleteMany.mockResolvedValue({ count: 1 });
+    mockLinkCollectionCreateMany.mockResolvedValue({ count: 1 });
     mockLinkTagDeleteMany.mockResolvedValue({ count: 1 });
     mockLinkTagCreateMany.mockResolvedValue({ count: 1 });
 
     const res = await updateLinkAction({
       id: TEST_IDS.linkId,
-      collectionId: SECOND_COLLECTION_ID,
+      collectionIds: [SECOND_COLLECTION_ID],
       tags: ['productivity'],
     });
 
@@ -213,6 +240,13 @@ describe('Link server actions (DB-optimized)', () => {
         isPinned: false,
       }),
     });
+    expect(mockLinkCollectionDeleteMany).toHaveBeenCalledWith({
+      where: { linkId: TEST_IDS.linkId, collectionId: { notIn: [SECOND_COLLECTION_ID] } },
+    });
+    expect(mockLinkCollectionCreateMany).toHaveBeenCalledWith({
+      data: [{ linkId: TEST_IDS.linkId, collectionId: SECOND_COLLECTION_ID }],
+      skipDuplicates: true,
+    });
     expect(mockLinkTagDeleteMany).toHaveBeenCalledWith({
       where: { linkId: TEST_IDS.linkId, tagId: { notIn: ['tag-1'] } },
     });
@@ -222,10 +256,37 @@ describe('Link server actions (DB-optimized)', () => {
     });
   });
 
-  it('skips transactions when updating link fields without tags', async () => {
+  it('keeps isPinned when adding a second collection while keeping existing primary', async () => {
     mockSavedLinkFindFirst.mockResolvedValue({
       id: TEST_IDS.linkId,
       collectionId: TEST_IDS.collectionId,
+      linkCollections: [{ collectionId: TEST_IDS.collectionId }],
+    });
+    mockCollectionFindMany.mockResolvedValue([
+      { id: TEST_IDS.collectionId },
+      { id: SECOND_COLLECTION_ID },
+    ]);
+    mockSavedLinkUpdate.mockResolvedValue({ id: TEST_IDS.linkId });
+    mockLinkCollectionDeleteMany.mockResolvedValue({ count: 0 });
+    mockLinkCollectionCreateMany.mockResolvedValue({ count: 1 });
+
+    const res = await setLinkCollectionsAction(TEST_IDS.linkId, [
+      SECOND_COLLECTION_ID,
+      TEST_IDS.collectionId,
+    ]);
+
+    expect(res).toEqual({ success: true });
+    expect(mockSavedLinkUpdate).toHaveBeenCalledWith({
+      where: { id: TEST_IDS.linkId },
+      data: { collectionId: SECOND_COLLECTION_ID },
+    });
+  });
+
+  it('skips transactions when updating link fields without tags or collections', async () => {
+    mockSavedLinkFindFirst.mockResolvedValue({
+      id: TEST_IDS.linkId,
+      collectionId: TEST_IDS.collectionId,
+      linkCollections: [{ collectionId: TEST_IDS.collectionId }],
     });
     mockSavedLinkUpdate.mockResolvedValue({ id: TEST_IDS.linkId });
 
@@ -246,9 +307,12 @@ describe('Link server actions (DB-optimized)', () => {
     mockSavedLinkFindFirst.mockResolvedValue({
       id: TEST_IDS.linkId,
       collectionId: TEST_IDS.collectionId,
+      linkCollections: [{ collectionId: TEST_IDS.collectionId }],
     });
-    mockCollectionFindFirst.mockResolvedValue({ id: SECOND_COLLECTION_ID });
+    mockCollectionFindMany.mockResolvedValue([{ id: SECOND_COLLECTION_ID }]);
     mockSavedLinkUpdate.mockResolvedValue({ id: TEST_IDS.linkId });
+    mockLinkCollectionDeleteMany.mockResolvedValue({ count: 1 });
+    mockLinkCollectionCreateMany.mockResolvedValue({ count: 1 });
 
     const res = await moveLinkCollectionAction(TEST_IDS.linkId, SECOND_COLLECTION_ID);
 

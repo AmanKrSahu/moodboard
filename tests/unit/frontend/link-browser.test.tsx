@@ -25,6 +25,9 @@ const mockLinks: SavedLink[] = [
     collectionName: 'Ideas & Inspiration',
     collectionColor: '#F59E0B',
     collectionIcon: 'Lightbulb',
+    collections: [
+      { id: 'col-1', name: 'Ideas & Inspiration', color: '#F59E0B', icon: 'Lightbulb' },
+    ],
     sourceId: 'src-yt',
     sourceName: 'YouTube',
     sourceIcon: 'Play',
@@ -50,6 +53,9 @@ const mockLinks: SavedLink[] = [
     collectionName: 'Ideas & Inspiration',
     collectionColor: '#F59E0B',
     collectionIcon: 'Lightbulb',
+    collections: [
+      { id: 'col-1', name: 'Ideas & Inspiration', color: '#F59E0B', icon: 'Lightbulb' },
+    ],
     sourceId: 'src-sub',
     sourceName: 'Substack',
     sourceIcon: 'Newspaper',
@@ -109,11 +115,14 @@ vi.mock('@/components/vault/vault-action-context', () => ({
 }));
 
 vi.mock('@/hooks/api/use-vault', () => ({
-  useLinksQuery: () => ({ data: { success: true, data: mockLinks } }),
-  useCollectionsQuery: () => ({ data: { success: true, data: mockCollections } }),
+  useLinksQuery: (initialLinks: SavedLink[]) => ({ data: { success: true, data: initialLinks } }),
+  useCollectionsQuery: (initialCollections: Collection[]) => ({
+    data: { success: true, data: initialCollections },
+  }),
   useLinkMutations: () => ({
     toggleFavoriteLink: vi.fn(),
     togglePinLink: vi.fn(),
+    setLinkCollections: vi.fn(),
     moveLinkCollection: vi.fn(),
     deleteLink: vi.fn(),
   }),
@@ -191,5 +200,41 @@ describe('LinkBrowser collection pinning sort', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Reading Material' }));
     expect(screen.getByText('Older Pinned Article')).toBeInTheDocument();
     expect(categoryTrigger).toHaveTextContent('2 selected');
+  });
+
+  it('matches links belonging to multiple collections when filtering by secondary collection', () => {
+    const multiColLink: SavedLink = {
+      ...mockLinks[0],
+      collections: [
+        { id: 'col-1', name: 'Ideas & Inspiration', color: '#F59E0B', icon: 'Lightbulb' },
+        { id: 'col-2', name: 'Tech & Tools', color: '#6366F1', icon: 'Cpu' },
+      ],
+    };
+    const twoCollections: Collection[] = [
+      ...mockCollections,
+      {
+        id: 'col-2',
+        userId: 'u1',
+        name: 'Tech & Tools',
+        description: null,
+        icon: 'Cpu',
+        color: '#6366F1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        itemCount: 1,
+        sourceCounts: { video: 1, post: 0, reading: 0 },
+      },
+    ];
+
+    render(
+      <LinkBrowser
+        links={[multiColLink]}
+        collections={twoCollections}
+        tags={[]}
+        fixedCollectionId="col-2"
+      />
+    );
+
+    expect(screen.getByText('Newer Unpinned Video')).toBeInTheDocument();
   });
 });

@@ -4,6 +4,7 @@ import { getLinkById } from '@/lib/db/queries';
 import {
   deleteLinkAction,
   moveLinkCollectionAction,
+  setLinkCollectionsAction,
   toggleFavoriteLinkAction,
   togglePinLinkAction,
   updateLinkAction,
@@ -56,6 +57,18 @@ export async function PATCH(request: Request, context: RouteContext<'/api/links/
       id,
       notes: typeof body.notes === 'string' ? body.notes : '',
     });
+    return res.success
+      ? NextResponse.json({ success: true })
+      : NextResponse.json({ success: false, error: res.error }, { status: 400 });
+  }
+
+  if (body.action === 'collections') {
+    const res = await setLinkCollectionsAction(
+      id,
+      Array.isArray(body.collectionIds)
+        ? body.collectionIds.filter((v): v is string => typeof v === 'string')
+        : []
+    );
     return res.success
       ? NextResponse.json({ success: true })
       : NextResponse.json({ success: false, error: res.error }, { status: 400 });

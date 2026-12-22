@@ -81,16 +81,17 @@ enum SourceType {
 }
 
 model Collection {
-  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId      String      @map("user_id") @db.Uuid
-  name        String
-  description String?
-  icon        String?
-  color       String      @default("#6366F1")
-  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  savedLinks  SavedLink[]
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String           @map("user_id") @db.Uuid
+  name            String
+  description     String?
+  icon            String?
+  color           String           @default("#6366F1")
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  savedLinks      SavedLink[]
+  linkCollections LinkCollection[]
 
   @@index([userId], map: "collections_user_id_idx")
   @@map("collections")
@@ -115,26 +116,27 @@ model Source {
 }
 
 model SavedLink {
-  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId       String     @map("user_id") @db.Uuid
-  collectionId String     @map("collection_id") @db.Uuid
-  sourceId     String?    @map("source_id") @db.Uuid
-  url          String
-  sourceType   SourceType @default(reading) @map("source_type")
-  platform     String     @default("web")
-  title        String?
-  description  String?
-  thumbnailUrl String?    @map("thumbnail_url")
-  notes        String?
-  isFavorite   Boolean    @default(false) @map("is_favorite")
-  isPinned     Boolean    @default(false) @map("is_pinned")
-  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Restrict)
-  source       Source?    @relation(fields: [sourceId], references: [id], onDelete: SetNull)
-  linkTags     LinkTag[]
-  tasks        Task[]
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String           @map("user_id") @db.Uuid
+  collectionId    String           @map("collection_id") @db.Uuid
+  sourceId        String?          @map("source_id") @db.Uuid
+  url             String
+  sourceType      SourceType       @default(reading) @map("source_type")
+  platform        String           @default("web")
+  title           String?
+  description     String?
+  thumbnailUrl    String?          @map("thumbnail_url")
+  notes           String?
+  isFavorite      Boolean          @default(false) @map("is_favorite")
+  isPinned        Boolean          @default(false) @map("is_pinned")
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  collection      Collection       @relation(fields: [collectionId], references: [id], onDelete: Restrict)
+  source          Source?          @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  linkCollections LinkCollection[]
+  linkTags        LinkTag[]
+  tasks           Task[]
 
   @@unique([userId, url], map: "saved_links_user_url_unique")
   @@index([userId], map: "saved_links_user_id_idx")
@@ -145,6 +147,18 @@ model SavedLink {
   @@index([userId, createdAt(sort: Desc)], map: "saved_links_user_created_at_idx")
   @@index([userId, updatedAt(sort: Desc)], map: "saved_links_user_updated_at_idx")
   @@map("saved_links")
+}
+
+model LinkCollection {
+  linkId       String     @map("link_id") @db.Uuid
+  collectionId String     @map("collection_id") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  link         SavedLink  @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+
+  @@id([linkId, collectionId])
+  @@index([collectionId], map: "link_collections_collection_id_idx")
+  @@map("link_collections")
 }
 
 model Tag {

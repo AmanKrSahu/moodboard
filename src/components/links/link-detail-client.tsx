@@ -157,21 +157,37 @@ function LinkDetailsCard({ link, displayTitle }: { link: SavedLink; displayTitle
   }, [displayTitle, rawDescription]);
 
   const hasEngagement = Boolean(social?.likes || social?.comments);
+  const linkCollections =
+    link.collections && link.collections.length > 0
+      ? link.collections
+      : [
+          {
+            id: link.collectionId,
+            name: link.collectionName,
+            color: link.collectionColor,
+            icon: link.collectionIcon,
+          },
+        ];
 
   return (
     <Card className="rounded-2xl border-border/70">
       <CardContent className="space-y-3.5 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <Link
-            href={`/collections/${link.collectionId}`}
-            className="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: link.collectionColor }}
-            />
-            <span>{link.collectionName}</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {linkCollections.map(col => (
+              <Link
+                key={col.id}
+                href={`/collections/${col.id}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-secondary/40 px-2 py-0.5 font-medium text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: col.color }}
+                />
+                <span>{col.name}</span>
+              </Link>
+            ))}
+          </div>
           <span className="text-muted-foreground/80 tabular-nums">
             Saved {format(new Date(link.createdAt), 'MMM d, yyyy')}
           </span>

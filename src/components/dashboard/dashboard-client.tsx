@@ -101,6 +101,18 @@ function SectionEmptyPlaceholder({
 function CompactLinkRow({ link }: { link: SavedLink }) {
   const title = getLinkDisplayTitle(link.title, link.url);
   const platformName = link.sourceName?.trim() || getPlatformLabel(link.platform, link.url);
+  const linkCollections =
+    link.collections && link.collections.length > 0
+      ? link.collections
+      : [
+          {
+            id: link.collectionId,
+            name: link.collectionName,
+            color: link.collectionColor,
+            icon: link.collectionIcon,
+          },
+        ];
+  const extraCollections = Math.max(0, linkCollections.length - 1);
   return (
     <div className="flex h-[70px] items-center justify-between gap-3 rounded-lg border border-border bg-background px-2.5 transition-colors hover:border-foreground/25">
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -127,12 +139,20 @@ function CompactLinkRow({ link }: { link: SavedLink }) {
             {title}
           </Link>
           <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] text-muted-foreground">
-            <span className="inline-flex min-w-0 items-center gap-1">
+            <span
+              title={linkCollections.map(c => c.name).join(', ')}
+              className="inline-flex min-w-0 items-center gap-1"
+            >
               <span
                 className="h-2 w-2 shrink-0 rounded-full"
-                style={{ backgroundColor: link.collectionColor }}
+                style={{ backgroundColor: linkCollections[0].color }}
               />
-              <span className="truncate">{link.collectionName}</span>
+              <span className="truncate">{linkCollections[0].name}</span>
+              {extraCollections > 0 && (
+                <span className="shrink-0 text-[10px] font-medium text-foreground/75 tabular-nums">
+                  +{extraCollections}
+                </span>
+              )}
             </span>
             <span className="shrink-0">· {platformName}</span>
             {!link.notes?.trim() && (
@@ -440,6 +460,7 @@ export function DashboardClient({
         l.sourceType,
         l.notes ?? '',
         l.collectionName,
+        ...(l.collections?.map(c => c.name) ?? []),
         ...l.tags.map(t => t.name),
       ]
         .join(' ')
@@ -460,6 +481,7 @@ export function DashboardClient({
         t.linkTitle ?? '',
         t.linkSourceName ?? '',
         t.collectionName ?? '',
+        ...(t.collections?.map(c => c.name) ?? []),
       ]
         .join(' ')
         .toLowerCase();

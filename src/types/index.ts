@@ -19,6 +19,13 @@ export interface CollectionSourceCounts {
   reading: number;
 }
 
+export interface CollectionSummary {
+  id: string;
+  name: string;
+  color: string;
+  icon: string | null;
+}
+
 export interface Collection {
   id: string;
   userId: string;
@@ -88,6 +95,7 @@ export interface SavedLink {
   collectionName: string;
   collectionColor: string;
   collectionIcon: string | null;
+  collections: CollectionSummary[];
   sourceId: string | null;
   sourceName: string | null;
   sourceIcon: string | null;
@@ -125,6 +133,7 @@ export interface Task {
   collectionId: string | null;
   collectionName: string | null;
   collectionColor: string | null;
+  collections?: CollectionSummary[];
   title: string;
   description: string | null;
   status: TaskStatus;

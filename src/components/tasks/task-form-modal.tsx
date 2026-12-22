@@ -254,6 +254,9 @@ function TaskFormModalInner({
                       </span>
                       <span className="max-w-[40%] shrink-0 truncate text-muted-foreground">
                         · {getPlatformLabel(item.platform, item.url)} · {item.collectionName}
+                        {item.collections && item.collections.length > 1
+                          ? ` +${item.collections.length - 1}`
+                          : ''}
                       </span>
                     </span>
                   </SelectItem>

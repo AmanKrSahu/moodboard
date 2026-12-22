@@ -5,6 +5,7 @@ import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type {
   Collection,
   CollectionSourceCounts,
+  CollectionSummary,
   DashboardData,
   Project,
   ProjectStatus,
@@ -20,10 +21,6 @@ import type {
 } from '@/types';
 
 type SourceWithCount = Prisma.SourceGetPayload<{
-  include: { _count: { select: { savedLinks: true } } };
-}>;
-
-type CollectionWithCount = Prisma.CollectionGetPayload<{
   include: { _count: { select: { savedLinks: true } } };
 }>;
 
@@ -52,7 +49,15 @@ const LINK_SELECT = {
   createdAt: true,
   updatedAt: true,
   collection: {
-    select: { name: true, color: true, icon: true },
+    select: { id: true, name: true, color: true, icon: true },
+  },
+  linkCollections: {
+    select: {
+      collection: {
+        select: { id: true, name: true, color: true, icon: true },
+      },
+    },
+    orderBy: { createdAt: 'asc' as const },
   },
   source: {
     select: { name: true, icon: true, color: true },
@@ -100,7 +105,15 @@ const TASK_SELECT = {
       sourceType: true,
       sourceId: true,
       collection: {
-        select: { id: true, name: true, color: true },
+        select: { id: true, name: true, color: true, icon: true },
+      },
+      linkCollections: {
+        select: {
+          collection: {
+            select: { id: true, name: true, color: true, icon: true },
+          },
+        },
+        orderBy: { createdAt: 'asc' as const },
       },
       source: {
         select: { name: true },
@@ -108,6 +121,22 @@ const TASK_SELECT = {
     },
   },
 } satisfies Prisma.TaskSelect;
+
+function buildCollectionSummaries(
+  primary: CollectionSummary,
+  memberships: Array<{ collection: CollectionSummary }>
+): CollectionSummary[] {
+  const seen = new Set<string>([primary.id]);
+  const extras: CollectionSummary[] = [];
+  for (const m of memberships) {
+    if (!seen.has(m.collection.id)) {
+      seen.add(m.collection.id);
+      extras.push(m.collection);
+    }
+  }
+  extras.sort((a, b) => a.name.localeCompare(b.name));
+  return [primary, ...extras];
+}
 
 function mapSource(row: SourceWithCount): Source {
   return {
@@ -125,9 +154,21 @@ function mapSource(row: SourceWithCount): Source {
 }
 
 function mapCollection(
-  row: CollectionWithCount,
+  row: Prisma.CollectionGetPayload<{
+    select: {
+      id: true;
+      userId: true;
+      name: true;
+      description: true;
+      icon: true;
+      color: true;
+      createdAt: true;
+      updatedAt: true;
+    };
+  }>,
   sourceCounts?: CollectionSourceCounts
 ): Collection {
+  const counts = sourceCounts ?? { video: 0, post: 0, reading: 0 };
   return {
     id: row.id,
     userId: row.userId,
@@ -137,12 +178,13 @@ function mapCollection(
     color: row.color,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-    itemCount: row._count.savedLinks,
-    sourceCounts: sourceCounts ?? { video: 0, post: 0, reading: 0 },
+    itemCount: counts.video + counts.post + counts.reading,
+    sourceCounts: counts,
   };
 }
 
 function mapLink(row: LinkWithRelations): SavedLink {
+  const collections = buildCollectionSummaries(row.collection, row.linkCollections);
   return {
     id: row.id,
     userId: row.userId,
@@ -150,6 +192,7 @@ function mapLink(row: LinkWithRelations): SavedLink {
     collectionName: row.collection.name,
     collectionColor: row.collection.color,
     collectionIcon: row.collection.icon,
+    collections,
     sourceId: row.sourceId,
     sourceName: row.source?.name ?? null,
     sourceIcon: row.source?.icon ?? null,
@@ -197,6 +240,9 @@ function mapTask(row: TaskWithRelations): Task {
     collectionId: row.link?.collection.id ?? null,
     collectionName: row.link?.collection.name ?? null,
     collectionColor: row.link?.collection.color ?? null,
+    collections: row.link
+      ? buildCollectionSummaries(row.link.collection, row.link.linkCollections)
+      : [],
     title: row.title,
     description: row.description,
     status: row.status as TaskStatus,
@@ -233,24 +279,34 @@ export async function getUserCollections(userId: string): Promise<Collection[]> 
   const [rows, groupedCounts] = await Promise.all([
     prisma.collection.findMany({
       where: { userId },
-      include: {
-        _count: {
-          select: { savedLinks: true },
-        },
+      select: {
+        id: true,
+        userId: true,
+        name: true,
+        description: true,
+        icon: true,
+        color: true,
+        createdAt: true,
+        updatedAt: true,
       },
       orderBy: { name: 'asc' },
     }),
-    prisma.savedLink.groupBy({
-      by: ['collectionId', 'sourceType'],
-      where: { userId },
-      _count: { _all: true },
-    }),
+    prisma.$queryRaw<Array<{ collectionId: string; sourceType: SourceType; count: number }>>`
+      SELECT
+        lc.collection_id AS "collectionId",
+        sl.source_type AS "sourceType",
+        COUNT(*)::int AS count
+      FROM link_collections lc
+      INNER JOIN saved_links sl ON sl.id = lc.link_id
+      WHERE sl.user_id = ${userId}::uuid
+      GROUP BY lc.collection_id, sl.source_type
+    `,
   ]);
 
   const countsMap = new Map<string, CollectionSourceCounts>();
   for (const entry of groupedCounts) {
     const existing = countsMap.get(entry.collectionId) ?? { video: 0, post: 0, reading: 0 };
-    existing[entry.sourceType] = entry._count._all;
+    existing[entry.sourceType] = entry.count;
     countsMap.set(entry.collectionId, existing);
   }
 
@@ -272,24 +328,33 @@ export async function getCollectionById(
   const [row, groupedCounts] = await Promise.all([
     prisma.collection.findFirst({
       where: { id: collectionId, userId },
-      include: {
-        _count: {
-          select: { savedLinks: true },
-        },
+      select: {
+        id: true,
+        userId: true,
+        name: true,
+        description: true,
+        icon: true,
+        color: true,
+        createdAt: true,
+        updatedAt: true,
       },
     }),
-    prisma.savedLink.groupBy({
-      by: ['sourceType'],
-      where: { userId, collectionId },
-      _count: { _all: true },
-    }),
+    prisma.$queryRaw<Array<{ sourceType: SourceType; count: number }>>`
+      SELECT
+        sl.source_type AS "sourceType",
+        COUNT(*)::int AS count
+      FROM link_collections lc
+      INNER JOIN saved_links sl ON sl.id = lc.link_id
+      WHERE sl.user_id = ${userId}::uuid AND lc.collection_id = ${collectionId}::uuid
+      GROUP BY sl.source_type
+    `,
   ]);
 
   if (!row) return null;
 
   const sourceCounts: CollectionSourceCounts = { video: 0, post: 0, reading: 0 };
   for (const entry of groupedCounts) {
-    sourceCounts[entry.sourceType] = entry._count._all;
+    sourceCounts[entry.sourceType] = entry.count;
   }
 
   return mapCollection(row, sourceCounts);
@@ -308,7 +373,9 @@ export async function getUserLinks(
   const rows = await prisma.savedLink.findMany({
     where: {
       userId,
-      ...(options?.collectionId ? { collectionId: options.collectionId } : {}),
+      ...(options?.collectionId
+        ? { linkCollections: { some: { collectionId: options.collectionId } } }
+        : {}),
       ...(options?.favoritesOnly ? { isFavorite: true } : {}),
       ...(options?.sourceType ? { sourceType: options.sourceType } : {}),
       ...(options?.sourceId ? { sourceId: options.sourceId } : {}),
@@ -587,13 +654,24 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
     sources,
   ] = await Promise.all([
     prisma.$queryRaw<
-      Array<{ total: number; favorite: number; pinned: number; unannotated: number }>
+      Array<{
+        total: number;
+        favorite: number;
+        pinned: number;
+        unannotated: number;
+        video: number;
+        post: number;
+        reading: number;
+      }>
     >`
       SELECT
         COUNT(*)::int AS total,
         COUNT(*) FILTER (WHERE is_favorite)::int AS favorite,
         COUNT(*) FILTER (WHERE is_pinned)::int AS pinned,
-        COUNT(*) FILTER (WHERE notes IS NULL OR notes = '')::int AS unannotated
+        COUNT(*) FILTER (WHERE notes IS NULL OR notes = '')::int AS unannotated,
+        COUNT(*) FILTER (WHERE source_type = 'video')::int AS video,
+        COUNT(*) FILTER (WHERE source_type = 'post')::int AS post,
+        COUNT(*) FILTER (WHERE source_type = 'reading')::int AS reading
       FROM saved_links
       WHERE user_id = ${userId}::uuid
     `,
@@ -628,15 +706,22 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
     getUserSources(userId),
   ]);
 
-  const linkStats = linkStatsRows[0] ?? { total: 0, favorite: 0, pinned: 0, unannotated: 0 };
+  const linkStats = linkStatsRows[0] ?? {
+    total: 0,
+    favorite: 0,
+    pinned: 0,
+    unannotated: 0,
+    video: 0,
+    post: 0,
+    reading: 0,
+  };
   const taskStats = taskStatsRows[0] ?? { pending: 0, overdue: 0, dueSoon: 0, completed: 0 };
 
-  const categoryCounts: CollectionSourceCounts = { video: 0, post: 0, reading: 0 };
-  for (const col of collections) {
-    categoryCounts.video += col.sourceCounts.video;
-    categoryCounts.post += col.sourceCounts.post;
-    categoryCounts.reading += col.sourceCounts.reading;
-  }
+  const categoryCounts: CollectionSourceCounts = {
+    video: linkStats.video,
+    post: linkStats.post,
+    reading: linkStats.reading,
+  };
 
   const totalLinks = linkStats.total;
   const favoriteLinks = linkStats.favorite;

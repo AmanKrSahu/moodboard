@@ -38,6 +38,7 @@ const sampleLink: SavedLink = {
   collectionName: 'Scientific Theory',
   collectionColor: '#F59E0B',
   collectionIcon: 'Lightbulb',
+  collections: [{ id: 'col-1', name: 'Scientific Theory', color: '#F59E0B', icon: 'Lightbulb' }],
   sourceId: 'src-ig',
   sourceName: 'Instagram',
   sourceIcon: 'Camera',
@@ -119,6 +120,26 @@ describe('LinkDetailClient UI refinements', () => {
     expect(screen.getByRole('link', { name: /open on youtube/i })).toHaveAttribute(
       'href',
       ytLink.url
+    );
+  });
+
+  it('renders all assigned collections as clickable links', () => {
+    const multiColLink: SavedLink = {
+      ...sampleLink,
+      collections: [
+        { id: 'col-1', name: 'Scientific Theory', color: '#F59E0B', icon: 'Lightbulb' },
+        { id: 'col-2', name: 'Deep Dives', color: '#0EA5E9', icon: 'BookOpen' },
+      ],
+    };
+    render(<LinkDetailClient link={multiColLink} linkedTasks={[]} />);
+
+    expect(screen.getByRole('link', { name: 'Scientific Theory' })).toHaveAttribute(
+      'href',
+      '/collections/col-1'
+    );
+    expect(screen.getByRole('link', { name: 'Deep Dives' })).toHaveAttribute(
+      'href',
+      '/collections/col-2'
     );
   });
 });

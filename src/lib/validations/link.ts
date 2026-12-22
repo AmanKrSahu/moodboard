@@ -3,7 +3,12 @@ import { normalizeSourceUrl, validateSafeImageUrl } from '@/lib/utils/source';
 
 const sourceTypeSchema = z.enum(['video', 'post', 'reading']);
 
-export const createLinkSchema = z.object({
+const collectionIdsSchema = z
+  .array(z.string().uuid('Please select valid collections.'))
+  .min(1, 'Please select at least one collection.')
+  .max(25, 'You can assign a link to up to 25 collections.');
+
+const baseLinkSchema = z.object({
   url: z
     .string()
     .trim()
@@ -17,7 +22,8 @@ export const createLinkSchema = z.object({
         });
       }
     }),
-  collectionId: z.string().uuid('Please select a valid collection.'),
+  collectionId: z.string().uuid('Please select a valid collection.').optional(),
+  collectionIds: collectionIdsSchema.optional(),
   sourceId: z.string().uuid().nullable().optional(),
   sourceType: sourceTypeSchema.optional(),
   title: z
@@ -61,11 +67,29 @@ export const createLinkSchema = z.object({
   isPinned: z.boolean().optional().default(false),
 });
 
-export const updateLinkSchema = createLinkSchema.partial().extend({
+export const createLinkSchema = baseLinkSchema.superRefine((val, ctx) => {
+  const hasMany = Array.isArray(val.collectionIds) && val.collectionIds.length > 0;
+  const hasOne = Boolean(val.collectionId);
+  if (!hasMany && !hasOne) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['collectionIds'],
+      message: 'Please select at least one collection.',
+    });
+  }
+});
+
+export const updateLinkSchema = baseLinkSchema.partial().extend({
   id: z.string().uuid(),
+  collectionIds: collectionIdsSchema.optional(),
   tags: z.array(z.string().trim().min(1).max(32)).max(15, 'You can add up to 15 tags.').optional(),
   isFavorite: z.boolean().optional(),
   isPinned: z.boolean().optional(),
+});
+
+export const setLinkCollectionsSchema = z.object({
+  id: z.string().uuid(),
+  collectionIds: collectionIdsSchema,
 });
 
 export const updateLinkNotesSchema = z.object({

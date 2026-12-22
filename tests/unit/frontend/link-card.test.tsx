@@ -19,6 +19,7 @@ vi.mock('@/hooks/api/use-vault', () => ({
   useLinkMutations: () => ({
     toggleFavoriteLink: vi.fn(),
     togglePinLink: vi.fn(),
+    setLinkCollections: vi.fn(),
     moveLinkCollection: vi.fn(),
     deleteLink: vi.fn(),
   }),
@@ -33,6 +34,7 @@ const sampleLink: SavedLink = {
   collectionName: 'Scientific Theory',
   collectionColor: '#F59E0B',
   collectionIcon: 'Lightbulb',
+  collections: [{ id: 'col-1', name: 'Scientific Theory', color: '#F59E0B', icon: 'Lightbulb' }],
   sourceId: 'src-ig',
   sourceName: 'Instagram',
   sourceIcon: 'Camera',
@@ -118,5 +120,20 @@ describe('LinkCard vertical minimal grid layout', () => {
     expect(screen.getByText('Pinned')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /add to favorites/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /actions for sample reel/i })).toBeInTheDocument();
+  });
+
+  it('displays a +N indicator when a link belongs to multiple collections', () => {
+    const multiColLink: SavedLink = {
+      ...sampleLink,
+      collections: [
+        { id: 'col-1', name: 'Scientific Theory', color: '#F59E0B', icon: 'Lightbulb' },
+        { id: 'col-2', name: 'Watch Later', color: '#EC4899', icon: 'Bookmark' },
+        { id: 'col-3', name: 'Tech & Tools', color: '#6366F1', icon: 'Cpu' },
+      ],
+    };
+
+    render(<LinkCard link={multiColLink} collections={[]} viewMode="grid" />);
+    expect(screen.getByText('Scientific Theory')).toBeInTheDocument();
+    expect(screen.getByText('+2')).toBeInTheDocument();
   });
 });
