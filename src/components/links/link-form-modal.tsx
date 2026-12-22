@@ -107,19 +107,12 @@ function LinkFormModalInner({
       collections.map(col => ({
         value: col.id,
         label: col.name,
+        color: col.color,
         icon: (
           <CollectionIcon name={col.icon} className="h-3.5 w-3.5" style={{ color: col.color }} />
         ),
       })),
     [collections]
-  );
-
-  const selectedCollections = React.useMemo(
-    () =>
-      collectionIds
-        .map(id => collections.find(col => col.id === id))
-        .filter((col): col is Collection => Boolean(col)),
-    [collectionIds, collections]
   );
   const [title, setTitle] = React.useState(editingLink?.title ?? '');
   const [description, setDescription] = React.useState(editingLink?.description ?? '');
@@ -737,7 +730,10 @@ function LinkFormModalInner({
           <MultiSelect
             triggerId="link-collections"
             size="default"
-            summaryFormat="first-plus"
+            summaryFormat="dots-count"
+            minSelected={1}
+            searchable
+            searchPlaceholder="Filter collections..."
             ariaLabel="Collections"
             options={collectionOptions}
             value={collectionIds}
@@ -767,32 +763,6 @@ function LinkFormModalInner({
               ) : undefined
             }
           />
-          {selectedCollections.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {selectedCollections.map(col => (
-                <span
-                  key={col.id}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground"
-                >
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: col.color }}
-                  />
-                  <span className="max-w-36 truncate">{col.name}</span>
-                  {selectedCollections.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setCollectionIds(prev => prev.filter(id => id !== col.id))}
-                      aria-label={`Remove from ${col.name}`}
-                      className="cursor-pointer rounded-full text-muted-foreground transition-colors hover:text-destructive"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
-                </span>
-              ))}
-            </div>
-          )}
         </div>
 
         {quickMode && !isEditing && (
