@@ -1,6 +1,8 @@
 import { getPrisma } from '@/lib/db/prisma';
 import { backfillOrphanTasksToProject, ensureMiscellaneousProject } from '@/lib/db/projects';
 import { DEFAULT_PROJECT_NAME } from '@/constants/projects.constant';
+import { resolveEffectiveProjectStatus, resolveEffectiveTaskStatus } from '@/lib/utils/status';
+import { compareProjectsByEndDate, compareTasksByPriorityAndDueDate } from '@/lib/utils/task';
 import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type {
   Collection,
@@ -16,7 +18,9 @@ import type {
   SourceType,
   Tag,
   Task,
+  TaskLinkSummary,
   TaskPriority,
+  TaskProjectSummary,
   TaskStatus,
 } from '@/types';
 
@@ -75,11 +79,60 @@ const LINK_SELECT = {
       title: true,
       status: true,
       priority: true,
+      startDate: true,
       dueDate: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: 'desc' as const },
+  },
+  taskLinks: {
+    select: {
+      task: {
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          priority: true,
+          startDate: true,
+          dueDate: true,
+          createdAt: true,
+        },
+      },
     },
     orderBy: { createdAt: 'desc' as const },
   },
 } satisfies Prisma.SavedLinkSelect;
+
+const TASK_LINK_RELATION_SELECT = {
+  id: true,
+  title: true,
+  url: true,
+  platform: true,
+  sourceType: true,
+  sourceId: true,
+  collection: {
+    select: { id: true, name: true, color: true, icon: true },
+  },
+  linkCollections: {
+    select: {
+      collection: {
+        select: { id: true, name: true, color: true, icon: true },
+      },
+    },
+    orderBy: { createdAt: 'asc' as const },
+  },
+  source: {
+    select: { name: true },
+  },
+} satisfies Prisma.SavedLinkSelect;
+
+const TASK_PROJECT_RELATION_SELECT = {
+  id: true,
+  name: true,
+  color: true,
+  icon: true,
+  isDefault: true,
+} satisfies Prisma.ProjectSelect;
 
 const TASK_SELECT = {
   id: true,
@@ -90,35 +143,32 @@ const TASK_SELECT = {
   description: true,
   status: true,
   priority: true,
+  startDate: true,
   dueDate: true,
   completedAt: true,
   createdAt: true,
   updatedAt: true,
   project: {
-    select: { name: true, color: true, icon: true, isDefault: true },
+    select: TASK_PROJECT_RELATION_SELECT,
   },
-  link: {
+  taskProjects: {
     select: {
-      title: true,
-      url: true,
-      platform: true,
-      sourceType: true,
-      sourceId: true,
-      collection: {
-        select: { id: true, name: true, color: true, icon: true },
-      },
-      linkCollections: {
-        select: {
-          collection: {
-            select: { id: true, name: true, color: true, icon: true },
-          },
-        },
-        orderBy: { createdAt: 'asc' as const },
-      },
-      source: {
-        select: { name: true },
+      project: {
+        select: TASK_PROJECT_RELATION_SELECT,
       },
     },
+    orderBy: { createdAt: 'asc' as const },
+  },
+  link: {
+    select: TASK_LINK_RELATION_SELECT,
+  },
+  taskLinks: {
+    select: {
+      link: {
+        select: TASK_LINK_RELATION_SELECT,
+      },
+    },
+    orderBy: { createdAt: 'asc' as const },
   },
 } satisfies Prisma.TaskSelect;
 
@@ -209,44 +259,132 @@ function mapLink(row: LinkWithRelations): SavedLink {
     tags: row.linkTags
       .map(lt => ({ id: lt.tag.id, name: lt.tag.name }))
       .sort((a, b) => a.name.localeCompare(b.name)),
-    tasks: row.tasks.map(tk => ({
-      id: tk.id,
-      title: tk.title,
-      status: tk.status as TaskStatus,
-      priority: tk.priority as TaskPriority,
-      dueDate: tk.dueDate ? tk.dueDate.toISOString() : null,
-    })),
+    tasks: (() => {
+      const seen = new Set<string>();
+      const combined = [...row.tasks, ...row.taskLinks.map(tl => tl.task)]
+        .filter(tk => {
+          if (seen.has(tk.id)) return false;
+          seen.add(tk.id);
+          return true;
+        })
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      return combined.map(tk => ({
+        id: tk.id,
+        title: tk.title,
+        status: tk.status as TaskStatus,
+        priority: tk.priority as TaskPriority,
+        startDate: tk.startDate ? tk.startDate.toISOString() : null,
+        dueDate: tk.dueDate ? tk.dueDate.toISOString() : null,
+      }));
+    })(),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
+type TaskLinkRow = Prisma.SavedLinkGetPayload<{
+  select: typeof TASK_LINK_RELATION_SELECT;
+}>;
+
+function mapTaskLinkSummary(link: TaskLinkRow): TaskLinkSummary {
+  const collections = buildCollectionSummaries(link.collection, link.linkCollections);
+  return {
+    id: link.id,
+    title: link.title,
+    url: link.url,
+    platform: link.platform as SourcePlatform,
+    sourceType: link.sourceType as SourceType,
+    sourceId: link.sourceId,
+    sourceName: link.source?.name ?? null,
+    collectionId: link.collection.id,
+    collectionName: link.collection.name,
+    collectionColor: link.collection.color,
+    collections,
+  };
+}
+
 function mapTask(row: TaskWithRelations): Task {
+  const seenProjectIds = new Set<string>();
+  const projects: TaskProjectSummary[] = [];
+
+  if (row.project) {
+    seenProjectIds.add(row.project.id);
+    projects.push({
+      id: row.project.id,
+      name: row.project.name,
+      color: row.project.color,
+      icon: row.project.icon,
+      isDefault: row.project.isDefault,
+    });
+  }
+  for (const membership of row.taskProjects) {
+    if (!seenProjectIds.has(membership.project.id)) {
+      seenProjectIds.add(membership.project.id);
+      projects.push({
+        id: membership.project.id,
+        name: membership.project.name,
+        color: membership.project.color,
+        icon: membership.project.icon,
+        isDefault: membership.project.isDefault,
+      });
+    }
+  }
+
+  const primaryProject = projects[0] ?? null;
+
+  const seenLinkIds = new Set<string>();
+  const links: TaskLinkSummary[] = [];
+
+  if (row.link) {
+    seenLinkIds.add(row.link.id);
+    links.push(mapTaskLinkSummary(row.link));
+  }
+  for (const membership of row.taskLinks) {
+    if (!seenLinkIds.has(membership.link.id)) {
+      seenLinkIds.add(membership.link.id);
+      links.push(mapTaskLinkSummary(membership.link));
+    }
+  }
+
+  const primaryLink = links[0] ?? null;
+
+  const seenCollectionIds = new Set<string>();
+  const mergedCollections: CollectionSummary[] = [];
+  for (const link of links) {
+    for (const col of link.collections ?? []) {
+      if (!seenCollectionIds.has(col.id)) {
+        seenCollectionIds.add(col.id);
+        mergedCollections.push(col);
+      }
+    }
+  }
+
   return {
     id: row.id,
     userId: row.userId,
-    projectId: row.projectId ?? null,
-    projectName: row.project?.name ?? null,
-    projectColor: row.project?.color ?? null,
-    projectIcon: row.project?.icon ?? null,
-    projectIsDefault: row.project?.isDefault ?? false,
-    linkId: row.linkId,
-    linkTitle: row.link?.title ?? null,
-    linkUrl: row.link?.url ?? null,
-    linkPlatform: (row.link?.platform as SourcePlatform | undefined) ?? null,
-    linkSourceType: (row.link?.sourceType as SourceType | undefined) ?? null,
-    linkSourceId: row.link?.sourceId ?? null,
-    linkSourceName: row.link?.source?.name ?? null,
-    collectionId: row.link?.collection.id ?? null,
-    collectionName: row.link?.collection.name ?? null,
-    collectionColor: row.link?.collection.color ?? null,
-    collections: row.link
-      ? buildCollectionSummaries(row.link.collection, row.link.linkCollections)
-      : [],
+    projectId: primaryProject?.id ?? null,
+    projectName: primaryProject?.name ?? null,
+    projectColor: primaryProject?.color ?? null,
+    projectIcon: primaryProject?.icon ?? null,
+    projectIsDefault: primaryProject?.isDefault ?? false,
+    projects,
+    linkId: primaryLink?.id ?? null,
+    linkTitle: primaryLink?.title ?? null,
+    linkUrl: primaryLink?.url ?? null,
+    linkPlatform: primaryLink?.platform ?? null,
+    linkSourceType: primaryLink?.sourceType ?? null,
+    linkSourceId: primaryLink?.sourceId ?? null,
+    linkSourceName: primaryLink?.sourceName ?? null,
+    links,
+    collectionId: primaryLink?.collectionId ?? null,
+    collectionName: primaryLink?.collectionName ?? null,
+    collectionColor: primaryLink?.collectionColor ?? null,
+    collections: mergedCollections,
     title: row.title,
     description: row.description,
     status: row.status as TaskStatus,
     priority: row.priority as TaskPriority,
+    startDate: row.startDate ? row.startDate.toISOString() : null,
     dueDate: row.dueDate ? row.dueDate.toISOString() : null,
     completedAt: row.completedAt ? row.completedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
@@ -429,6 +567,7 @@ function mapProject(
     color: row.color,
     status: (row.status as ProjectStatus) || 'active',
     isDefault: row.isDefault,
+    startDate: row.startDate ? row.startDate.toISOString() : null,
     dueDate: row.dueDate ? row.dueDate.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -442,26 +581,98 @@ function mapProject(
   };
 }
 
-async function loadProjectsWithCounts(prisma: PrismaClient, userId: string, todayStart: Date) {
+async function syncAutoTaskStatusesForRows(
+  prisma: PrismaClient,
+  rows: Array<{
+    id: string;
+    status: string;
+    startDate: Date | null;
+    dueDate: Date | null;
+  }>,
+  now: Date = new Date()
+): Promise<void> {
+  const buckets = new Map<TaskStatus, string[]>();
+  for (const row of rows) {
+    const next = resolveEffectiveTaskStatus({
+      status: row.status as TaskStatus,
+      startDate: row.startDate,
+      dueDate: row.dueDate,
+      now,
+    });
+    if (next !== row.status) {
+      row.status = next;
+      const list = buckets.get(next) ?? [];
+      list.push(row.id);
+      buckets.set(next, list);
+    }
+  }
+  if (buckets.size === 0) return;
+  await Promise.all(
+    Array.from(buckets.entries()).map(([status, ids]) =>
+      prisma.task.updateMany({
+        where: { id: { in: ids } },
+        data: { status },
+      })
+    )
+  );
+}
+
+async function syncAutoProjectStatusesForRows(
+  prisma: PrismaClient,
+  rows: Array<{
+    id: string;
+    status: string;
+    startDate: Date | null;
+    dueDate: Date | null;
+    isDefault: boolean;
+  }>,
+  now: Date = new Date()
+): Promise<void> {
+  const buckets = new Map<ProjectStatus, string[]>();
+  for (const row of rows) {
+    const next = resolveEffectiveProjectStatus({
+      status: row.status as ProjectStatus,
+      startDate: row.startDate,
+      dueDate: row.dueDate,
+      isDefault: row.isDefault,
+      now,
+    });
+    if (next !== row.status) {
+      row.status = next;
+      const list = buckets.get(next) ?? [];
+      list.push(row.id);
+      buckets.set(next, list);
+    }
+  }
+  if (buckets.size === 0) return;
+  await Promise.all(
+    Array.from(buckets.entries()).map(([status, ids]) =>
+      prisma.project.updateMany({
+        where: { id: { in: ids } },
+        data: { status },
+      })
+    )
+  );
+}
+
+async function loadProjectsWithTasks(prisma: PrismaClient, userId: string) {
   return Promise.all([
     prisma.project.findMany({
       where: { userId },
       orderBy: { name: 'asc' },
     }),
-    prisma.task.groupBy({
-      by: ['projectId', 'status'],
+    prisma.task.findMany({
       where: { userId },
-      _count: { _all: true },
-    }),
-    prisma.task.groupBy({
-      by: ['projectId'],
-      where: {
-        userId,
-        projectId: { not: null },
-        status: { in: ['todo', 'in_progress'] },
-        dueDate: { lt: todayStart },
+      select: {
+        id: true,
+        projectId: true,
+        status: true,
+        startDate: true,
+        dueDate: true,
+        taskProjects: {
+          select: { projectId: true },
+        },
       },
-      _count: { _all: true },
     }),
   ]);
 }
@@ -471,67 +682,66 @@ export async function getUserProjects(userId: string): Promise<Project[]> {
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
-  let [rows, groupedCounts, overdueGrouped] = await loadProjectsWithCounts(
-    prisma,
-    userId,
-    todayStart
-  );
+  let [rows, taskRows] = await loadProjectsWithTasks(prisma, userId);
 
   // Only ensure the default project / backfill orphan tasks when actually needed,
   // avoiding a write query on every read of /projects and /dashboard.
   const hasDefaultProject = rows.some(
     row => row.isDefault || row.name.trim().toLowerCase() === DEFAULT_PROJECT_NAME.toLowerCase()
   );
-  const hasOrphanTasks = groupedCounts.some(entry => entry.projectId === null);
+  const hasOrphanTasks = taskRows.some(
+    task => task.projectId === null && task.taskProjects.length === 0
+  );
   if (!hasDefaultProject || hasOrphanTasks) {
     const defaultProject = await ensureMiscellaneousProject(prisma, userId);
     if (hasOrphanTasks) {
       await backfillOrphanTasksToProject(prisma, userId, defaultProject.id);
     }
-    [rows, groupedCounts, overdueGrouped] = await loadProjectsWithCounts(
-      prisma,
-      userId,
-      todayStart
-    );
+    [rows, taskRows] = await loadProjectsWithTasks(prisma, userId);
   }
+
+  await Promise.all([
+    syncAutoProjectStatusesForRows(prisma, rows),
+    syncAutoTaskStatusesForRows(prisma, taskRows),
+  ]);
 
   const countsMap = new Map<string, ProjectTaskCounts>();
-  for (const entry of groupedCounts) {
-    if (!entry.projectId) continue;
-    const existing = countsMap.get(entry.projectId) ?? {
-      total: 0,
-      todo: 0,
-      in_progress: 0,
-      done: 0,
-      overdue: 0,
-    };
-    const count = entry._count._all;
-    existing.total += count;
-    if (entry.status === 'todo' || entry.status === 'in_progress' || entry.status === 'done') {
-      existing[entry.status] += count;
+  for (const task of taskRows) {
+    const projectIds = new Set<string>();
+    if (task.projectId) projectIds.add(task.projectId);
+    for (const tp of task.taskProjects) {
+      projectIds.add(tp.projectId);
     }
-    countsMap.set(entry.projectId, existing);
+    const isOverdue = task.status !== 'done' && task.dueDate !== null && task.dueDate < todayStart;
+
+    for (const projectId of projectIds) {
+      const existing = countsMap.get(projectId) ?? {
+        total: 0,
+        not_started: 0,
+        todo: 0,
+        in_progress: 0,
+        at_risk: 0,
+        done: 0,
+        overdue: 0,
+      };
+      existing.total += 1;
+      if (
+        task.status === 'not_started' ||
+        task.status === 'todo' ||
+        task.status === 'in_progress' ||
+        task.status === 'at_risk' ||
+        task.status === 'done'
+      ) {
+        existing[task.status] = (existing[task.status] ?? 0) + 1;
+      }
+      if (isOverdue) {
+        existing.overdue += 1;
+      }
+      countsMap.set(projectId, existing);
+    }
   }
 
-  for (const entry of overdueGrouped) {
-    if (!entry.projectId) continue;
-    const existing = countsMap.get(entry.projectId) ?? {
-      total: 0,
-      todo: 0,
-      in_progress: 0,
-      done: 0,
-      overdue: 0,
-    };
-    existing.overdue = entry._count._all;
-    countsMap.set(entry.projectId, existing);
-  }
-
-  rows.sort((a, b) => {
-    const aDef = a.isDefault ? 1 : 0;
-    const bDef = b.isDefault ? 1 : 0;
-    if (aDef !== bDef) return aDef - bDef;
-    return a.name.localeCompare(b.name);
-  });
+  rows.sort(compareProjectsByEndDate);
 
   return rows.map(row => mapProject(row, countsMap.get(row.id)));
 }
@@ -547,14 +757,17 @@ export async function getProjectById(userId: string, projectId: string): Promise
     }),
     prisma.task.groupBy({
       by: ['status'],
-      where: { userId, projectId },
+      where: {
+        userId,
+        OR: [{ projectId }, { taskProjects: { some: { projectId } } }],
+      },
       _count: { _all: true },
     }),
     prisma.task.count({
       where: {
         userId,
-        projectId,
-        status: { in: ['todo', 'in_progress'] },
+        OR: [{ projectId }, { taskProjects: { some: { projectId } } }],
+        status: { in: ['not_started', 'todo', 'in_progress', 'at_risk'] },
         dueDate: { lt: todayStart },
       },
     }),
@@ -562,18 +775,28 @@ export async function getProjectById(userId: string, projectId: string): Promise
 
   if (!row) return null;
 
+  await syncAutoProjectStatusesForRows(prisma, [row]);
+
   const taskCounts: ProjectTaskCounts = {
     total: 0,
+    not_started: 0,
     todo: 0,
     in_progress: 0,
+    at_risk: 0,
     done: 0,
     overdue: overdueCount,
   };
   for (const entry of groupedCounts) {
     const count = entry._count._all;
     taskCounts.total += count;
-    if (entry.status === 'todo' || entry.status === 'in_progress' || entry.status === 'done') {
-      taskCounts[entry.status] += count;
+    if (
+      entry.status === 'not_started' ||
+      entry.status === 'todo' ||
+      entry.status === 'in_progress' ||
+      entry.status === 'at_risk' ||
+      entry.status === 'done'
+    ) {
+      taskCounts[entry.status] = (taskCounts[entry.status] ?? 0) + count;
     }
   }
 
@@ -598,22 +821,8 @@ export async function getUserTasks(userId: string): Promise<Task[]> {
     });
   }
 
-  const statusOrder: Record<string, number> = {
-    in_progress: 0,
-    todo: 1,
-    done: 2,
-  };
-
-  rows.sort((a, b) => {
-    const sDiff = (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9);
-    if (sDiff !== 0) return sDiff;
-    if (a.dueDate && b.dueDate) {
-      return a.dueDate.getTime() - b.dueDate.getTime();
-    }
-    if (a.dueDate) return -1;
-    if (b.dueDate) return 1;
-    return b.createdAt.getTime() - a.createdAt.getTime();
-  });
+  await syncAutoTaskStatusesForRows(prisma, rows);
+  rows.sort(compareTasksByPriorityAndDueDate);
 
   return rows.map(mapTask);
 }
@@ -621,7 +830,10 @@ export async function getUserTasks(userId: string): Promise<Task[]> {
 export async function getTasksByLinkId(userId: string, linkId: string): Promise<Task[]> {
   const prisma = getPrisma();
   const rows = await prisma.task.findMany({
-    where: { userId, linkId },
+    where: {
+      userId,
+      OR: [{ linkId }, { taskLinks: { some: { linkId } } }],
+    },
     select: TASK_SELECT,
     orderBy: { createdAt: 'desc' },
   });
@@ -679,9 +891,9 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
       Array<{ pending: number; overdue: number; dueSoon: number; completed: number }>
     >`
       SELECT
-        COUNT(*) FILTER (WHERE status IN ('todo', 'in_progress'))::int AS pending,
-        COUNT(*) FILTER (WHERE status IN ('todo', 'in_progress') AND due_date < ${todayStart})::int AS overdue,
-        COUNT(*) FILTER (WHERE status IN ('todo', 'in_progress') AND due_date >= ${todayStart} AND due_date <= ${nextWeekEnd})::int AS "dueSoon",
+        COUNT(*) FILTER (WHERE status IN ('not_started', 'todo', 'in_progress', 'at_risk'))::int AS pending,
+        COUNT(*) FILTER (WHERE status = 'at_risk' OR (status IN ('not_started', 'todo', 'in_progress') AND due_date < ${todayStart}))::int AS overdue,
+        COUNT(*) FILTER (WHERE status IN ('not_started', 'todo', 'in_progress', 'at_risk') AND due_date >= ${todayStart} AND due_date <= ${nextWeekEnd})::int AS "dueSoon",
         COUNT(*) FILTER (WHERE status = 'done')::int AS completed
       FROM tasks
       WHERE user_id = ${userId}::uuid
@@ -695,7 +907,7 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
     prisma.task.findMany({
       where: {
         userId,
-        status: { in: ['todo', 'in_progress'] },
+        status: { in: ['not_started', 'todo', 'in_progress', 'at_risk'] },
       },
       select: TASK_SELECT,
       orderBy: { createdAt: 'desc' },
@@ -745,6 +957,7 @@ export async function getDashboardData(userId: string): Promise<DashboardData> {
       count: src.linkCount,
     }));
 
+  await syncAutoTaskStatusesForRows(prisma, openTaskRows);
   const sortedActionTasks = openTaskRows
     .map(mapTask)
     .sort((a, b) => {

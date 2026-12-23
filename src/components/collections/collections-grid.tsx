@@ -80,7 +80,7 @@ export function CollectionsGrid({ collections }: { collections: Collection[] }) 
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-sm">
+        <div className="relative flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
@@ -90,7 +90,7 @@ export function CollectionsGrid({ collections }: { collections: Collection[] }) 
             className="h-9 pl-10"
           />
         </div>
-        <Button type="button" onClick={openCreateCollection}>
+        <Button type="button" onClick={openCreateCollection} className="w-full sm:w-auto">
           <CircleFadingPlus className="h-4 w-4" />
           New Collection
         </Button>
@@ -172,14 +172,18 @@ export function CollectionsGrid({ collections }: { collections: Collection[] }) 
                         <SquarePen className="h-4 w-4" />
                         Edit collection
                       </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onSelect={() => setDeleting(collection)}
-                        className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                        Delete collection
-                      </DropdownMenuItem>
+                      {collection.name.trim().toLowerCase() !== 'uncategorized' && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onSelect={() => setDeleting(collection)}
+                            className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            Delete collection
+                          </DropdownMenuItem>
+                        </>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>

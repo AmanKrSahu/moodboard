@@ -95,7 +95,7 @@ export async function updateCollectionAction(
     const [existing, duplicate] = await Promise.all([
       prisma.collection.findFirst({
         where: { id, userId: user.id },
-        select: { id: true },
+        select: { id: true, name: true },
       }),
       prisma.collection.findFirst({
         where: {
@@ -110,7 +110,10 @@ export async function updateCollectionAction(
     if (!existing) {
       return { success: false, error: 'Collection not found.' };
     }
-    if (duplicate) {
+    const isUncategorized = existing.name.trim().toLowerCase() === 'uncategorized';
+    const effectiveName = isUncategorized ? 'Uncategorized' : name;
+
+    if (!isUncategorized && duplicate) {
       return {
         success: false,
         error: 'You already have another collection with this name.',
@@ -120,7 +123,7 @@ export async function updateCollectionAction(
     await prisma.collection.update({
       where: { id },
       data: {
-        name,
+        name: effectiveName,
         description: description || null,
         icon: icon || 'LibraryBig',
         color,
@@ -185,17 +188,11 @@ export async function deleteCollectionAction(
       return { success: false, error: 'Collection not found.' };
     }
 
-    if (target.name.toLowerCase() === 'uncategorized') {
-      if (memberLinks.length > 0) {
-        return {
-          success: false,
-          error:
-            'Cannot delete Uncategorized while it still contains links. Move those links to another collection first.',
-        };
-      }
-      await prisma.collection.delete({ where: { id } });
-      revalidateAllViews();
-      return { success: true, data: { movedCount: 0, removedFromCount: 0 } };
+    if (target.name.trim().toLowerCase() === 'uncategorized') {
+      return {
+        success: false,
+        error: 'The default Uncategorized collection cannot be deleted.',
+      };
     }
 
     if (memberLinks.length === 0) {

@@ -5,6 +5,7 @@ import type { Project } from '@/types';
 const createTaskMock = vi.fn();
 const updateTaskMock = vi.fn();
 const openCreateProjectAndSelectMock = vi.fn();
+const openQuickCaptureAndSelectMock = vi.fn();
 
 vi.mock('@/hooks/api/use-vault', () => ({
   useTaskMutations: () => ({
@@ -15,7 +16,7 @@ vi.mock('@/hooks/api/use-vault', () => ({
 
 vi.mock('@/components/vault/vault-action-context', () => ({
   useOptionalVaultActions: () => ({
-    openQuickCaptureAndSelect: vi.fn(),
+    openQuickCaptureAndSelect: (cb: (id?: string) => void) => openQuickCaptureAndSelectMock(cb),
     openCreateProjectAndSelect: (cb: (id?: string) => void) => openCreateProjectAndSelectMock(cb),
   }),
 }));
@@ -62,7 +63,7 @@ describe('TaskFormModal project selection', () => {
   it('defaults new tasks to the built-in Miscellaneous project when none is specified', async () => {
     render(<TaskFormModal open onOpenChange={vi.fn()} links={[]} projects={projects} />);
 
-    const projectTrigger = screen.getByRole('combobox', { name: 'Project' });
+    const projectTrigger = screen.getByRole('combobox', { name: 'Projects' });
     expect(projectTrigger).toHaveTextContent('Miscellaneous');
 
     fireEvent.change(screen.getByLabelText(/title/i), {
@@ -75,23 +76,110 @@ describe('TaskFormModal project selection', () => {
         expect.objectContaining({
           title: 'Review design specs',
           projectId: 'proj-misc',
+          projectIds: ['proj-misc'],
         })
       );
     });
   });
 
-  it('offers New project in the Project dropdown and selects the newly created project', () => {
+  it('allows selecting multiple projects and creating a new project inline', async () => {
     openCreateProjectAndSelectMock.mockImplementation((cb: (id?: string) => void) => {
       cb('proj-alpha');
     });
 
     render(<TaskFormModal open onOpenChange={vi.fn()} links={[]} projects={projects} />);
 
-    const projectTrigger = screen.getByRole('combobox', { name: 'Project' });
+    const projectTrigger = screen.getByRole('combobox', { name: 'Projects' });
     fireEvent.click(projectTrigger);
-    fireEvent.click(screen.getByRole('option', { name: 'New project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
 
     expect(openCreateProjectAndSelectMock).toHaveBeenCalledTimes(1);
-    expect(projectTrigger).toHaveTextContent('Portfolio Redesign');
+    expect(projectTrigger).toHaveTextContent('2 selected');
+
+    fireEvent.change(screen.getByLabelText(/title/i), {
+      target: { value: 'Cross-project milestone' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /create task/i }));
+
+    await waitFor(() => {
+      expect(createTaskMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Cross-project milestone',
+          projectId: 'proj-misc',
+          projectIds: ['proj-misc', 'proj-alpha'],
+        })
+      );
+    });
+  });
+
+  it('allows selecting multiple source links and appends newly created links', async () => {
+    const links = [
+      {
+        id: 'link-1',
+        title: 'Design System Article',
+        url: 'https://example.com/design-system',
+        platform: 'web' as const,
+        sourceType: 'reading' as const,
+        collectionName: 'Design',
+      },
+      {
+        id: 'link-2',
+        title: 'Motion Reel',
+        url: 'https://www.instagram.com/reel/xyz/',
+        platform: 'instagram' as const,
+        sourceType: 'video' as const,
+        collectionName: 'Video',
+      },
+      {
+        id: 'link-3',
+        title: 'New Captured Link',
+        url: 'https://example.com/new',
+        platform: 'web' as const,
+        sourceType: 'reading' as const,
+        collectionName: 'Design',
+      },
+    ];
+
+    openQuickCaptureAndSelectMock.mockImplementation((cb: (id?: string) => void) => {
+      cb('link-3');
+    });
+
+    render(<TaskFormModal open onOpenChange={vi.fn()} links={links} projects={projects} />);
+
+    fireEvent.change(screen.getByLabelText(/title/i), {
+      target: { value: 'Compare references' },
+    });
+
+    expect(screen.getByLabelText('Start date')).toBeInTheDocument();
+    expect(screen.getByLabelText('Due date')).toBeInTheDocument();
+
+    const projectsTrigger = screen.getByRole('combobox', { name: 'Projects' });
+    fireEvent.click(projectsTrigger);
+    fireEvent.click(screen.getByRole('option', { name: 'Portfolio Redesign' }));
+    expect(projectsTrigger).toHaveTextContent('2 selected');
+    expect(projectsTrigger.querySelectorAll('span[aria-hidden="true"] > span')).toHaveLength(2);
+
+    const linksTrigger = screen.getByRole('combobox', { name: 'Source links' });
+    fireEvent.click(linksTrigger);
+    fireEvent.click(screen.getByRole('option', { name: 'Design System Article' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Motion Reel' }));
+    expect(linksTrigger).toHaveTextContent('2 selected');
+    expect(linksTrigger.querySelectorAll('span[aria-hidden="true"] > span')).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'New link' }));
+    expect(openQuickCaptureAndSelectMock).toHaveBeenCalledTimes(1);
+    expect(linksTrigger).toHaveTextContent('3 selected');
+
+    fireEvent.click(screen.getByRole('button', { name: /create task/i }));
+
+    await waitFor(() => {
+      expect(createTaskMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Compare references',
+          linkId: 'link-1',
+          linkIds: ['link-1', 'link-2', 'link-3'],
+        })
+      );
+    });
   });
 });

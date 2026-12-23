@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { format, isBefore, startOfDay } from 'date-fns';
+import { isBefore, startOfDay } from 'date-fns';
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,6 +22,14 @@ import { TASK_COLUMNS } from '@/constants/tasks.constant';
 import { useProjectMutations } from '@/hooks/api/use-vault';
 import { useVaultActions } from '@/components/vault/vault-action-context';
 import { getLinkDisplayTitle } from '@/lib/utils/source';
+import {
+  compareProjectsByEndDate,
+  compareTasksByPriorityAndDueDate,
+  formatDateRange,
+  getTaskLinks,
+  taskBelongsToProject,
+} from '@/lib/utils/task';
+import { isAutoProjectStatus, isAutoTaskStatus } from '@/lib/utils/status';
 import type {
   Project,
   ProjectStatus,
@@ -64,8 +72,11 @@ function projectStatusLabel(status: ProjectStatus): string {
   return PROJECT_STATUSES.find(s => s.id === status)?.label ?? 'Active';
 }
 
-function projectStatusBadgeVariant(status: ProjectStatus): 'secondary' | 'warning' | 'success' {
+function projectStatusBadgeVariant(
+  status: ProjectStatus
+): 'destructive' | 'secondary' | 'warning' | 'success' {
   if (status === 'completed') return 'success';
+  if (status === 'at_risk') return 'destructive';
   if (status === 'on_hold') return 'warning';
   return 'secondary';
 }
@@ -77,19 +88,21 @@ function priorityBadgeVariant(priority: TaskPriority): 'destructive' | 'warning'
 }
 
 function computeProjectCounts(project: Project, tasks: Task[]): ProjectTaskCounts {
-  const projectTasks = tasks.filter(t =>
-    project.isDefault ? !t.projectId || t.projectId === project.id : t.projectId === project.id
-  );
+  const projectTasks = tasks.filter(t => taskBelongsToProject(t, project));
   const todayStart = startOfDay(new Date());
 
+  let notStarted = 0;
   let todo = 0;
   let inProgress = 0;
+  let atRisk = 0;
   let done = 0;
   let overdue = 0;
 
   for (const task of projectTasks) {
-    if (task.status === 'todo') todo++;
+    if (task.status === 'not_started') notStarted++;
+    else if (task.status === 'todo') todo++;
     else if (task.status === 'in_progress') inProgress++;
+    else if (task.status === 'at_risk') atRisk++;
     else if (task.status === 'done') done++;
 
     if (task.status !== 'done' && task.dueDate && isBefore(new Date(task.dueDate), todayStart)) {
@@ -99,8 +112,10 @@ function computeProjectCounts(project: Project, tasks: Task[]): ProjectTaskCount
 
   return {
     total: projectTasks.length,
+    not_started: notStarted,
     todo,
     in_progress: inProgress,
+    at_risk: atRisk,
     done,
     overdue,
   };
@@ -148,35 +163,45 @@ export function ProjectTracker({
 
   const filteredProjects = React.useMemo(() => {
     const q = search.trim().toLowerCase();
-    return projects.filter(project => {
-      if (statusFilter !== 'all' && project.status !== statusFilter) return false;
-      if (q) {
-        const hay = `${project.name} ${project.description ?? ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    return projects
+      .filter(project => {
+        if (statusFilter !== 'all' && project.status !== statusFilter) return false;
+        if (q) {
+          const hay = `${project.name} ${project.description ?? ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort(compareProjectsByEndDate);
   }, [projects, search, statusFilter]);
 
   const selectedProjectTasks = React.useMemo(() => {
     if (!selectedProject) return [];
     const q = taskSearch.trim().toLowerCase();
-    return tasks.filter(task => {
-      const belongs = selectedProject.isDefault
-        ? !task.projectId || task.projectId === selectedProject.id
-        : task.projectId === selectedProject.id;
-      if (!belongs) return false;
-      if (taskStatusFilter !== 'all' && task.status !== taskStatusFilter) return false;
-      if (q) {
-        const hay = `${task.title} ${task.description ?? ''} ${task.linkTitle ?? ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    return tasks
+      .filter(task => {
+        if (!taskBelongsToProject(task, selectedProject)) return false;
+        if (taskStatusFilter !== 'all' && task.status !== taskStatusFilter) return false;
+        if (q) {
+          const linkHay = getTaskLinks(task)
+            .map(link => `${link.title ?? ''} ${link.url}`)
+            .join(' ');
+          const hay = `${task.title} ${task.description ?? ''} ${linkHay}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort(compareTasksByPriorityAndDueDate);
   }, [selectedProject, tasks, taskStatusFilter, taskSearch]);
 
   const handleProjectStatusChange = async (project: Project, nextStatus: ProjectStatus) => {
     if (project.status === nextStatus) return;
+    if (isAutoProjectStatus(nextStatus)) {
+      toast.info(
+        'At Risk and Not Started are managed automatically based on start and target dates.'
+      );
+      return;
+    }
     try {
       await updateProjectStatus(project.id, nextStatus);
       toast.success(`Project marked as ${projectStatusLabel(nextStatus)}`);
@@ -243,7 +268,7 @@ export function ProjectTracker({
             </Button>
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
             <Select
               value={selectedProject.status}
               onValueChange={v =>
@@ -255,7 +280,7 @@ export function ProjectTracker({
               </SelectTrigger>
               <SelectContent>
                 {PROJECT_STATUSES.map(item => (
-                  <SelectItem key={item.id} value={item.id}>
+                  <SelectItem key={item.id} value={item.id} disabled={isAutoProjectStatus(item.id)}>
                     {item.label}
                   </SelectItem>
                 ))}
@@ -275,6 +300,7 @@ export function ProjectTracker({
             <Button
               type="button"
               size="sm"
+              className="ml-auto sm:ml-0"
               onClick={() => openCreateTask({ defaultProjectId: selectedProject.id })}
             >
               <CircleFadingPlus className="h-4 w-4" />
@@ -321,12 +347,19 @@ export function ProjectTracker({
               </div>
             </div>
 
-            {selectedProject.dueDate && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground tabular-nums shrink-0">
-                <CalendarDays className="h-3.5 w-3.5" />
-                Target {format(new Date(selectedProject.dueDate), 'MMM d, yyyy')}
-              </span>
-            )}
+            {(() => {
+              const label = formatDateRange(selectedProject.startDate, selectedProject.dueDate, {
+                includeYear: true,
+                targetPrefix: true,
+              });
+              if (!label) return null;
+              return (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground tabular-nums shrink-0">
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  {label}
+                </span>
+              );
+            })()}
           </div>
 
           <div className="space-y-2">
@@ -363,7 +396,7 @@ export function ProjectTracker({
 
         {/* Project Tasks Filter Bar */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative flex-1 max-w-sm">
+          <div className="relative flex-1 sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               type="search"
@@ -388,14 +421,19 @@ export function ProjectTracker({
             value={taskStatusFilter}
             onValueChange={v => setTaskStatusFilter(v as 'all' | TaskStatus)}
           >
-            <SelectTrigger className="h-9 w-37.5 text-xs" aria-label="Filter project tasks">
+            <SelectTrigger
+              className="h-9 w-full text-xs sm:w-37.5"
+              aria-label="Filter project tasks"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All statuses</SelectItem>
-              <SelectItem value="todo">Todo</SelectItem>
-              <SelectItem value="in_progress">In Progress</SelectItem>
-              <SelectItem value="done">Done</SelectItem>
+              {TASK_COLUMNS.map(col => (
+                <SelectItem key={col.id} value={col.id}>
+                  {col.title}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -431,15 +469,15 @@ export function ProjectTracker({
               return (
                 <div
                   key={task.id}
-                  className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                 >
-                  <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="min-w-0 flex-1 space-y-1.5 overflow-hidden">
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => openEditTask(task)}
                         className={cn(
-                          'text-left text-sm font-medium hover:opacity-75 cursor-pointer',
+                          'min-w-0 wrap-break-word text-left text-sm font-medium hover:opacity-75 cursor-pointer',
                           task.status === 'done' && 'line-through text-muted-foreground'
                         )}
                       >
@@ -447,23 +485,27 @@ export function ProjectTracker({
                       </button>
                       <Badge
                         variant={priorityBadgeVariant(task.priority)}
-                        className="capitalize text-[11px]"
+                        className="shrink-0 capitalize text-[11px]"
                       >
                         {task.priority}
                       </Badge>
-                      {task.dueDate && (
-                        <span
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] tabular-nums',
-                            overdue
-                              ? 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'
-                              : 'bg-muted text-muted-foreground'
-                          )}
-                        >
-                          <CalendarDays className="h-3 w-3" />
-                          {format(new Date(task.dueDate), 'MMM d')}
-                        </span>
-                      )}
+                      {(() => {
+                        const label = formatDateRange(task.startDate, task.dueDate);
+                        if (!label) return null;
+                        return (
+                          <span
+                            className={cn(
+                              'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] tabular-nums',
+                              overdue
+                                ? 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'
+                                : 'bg-muted text-muted-foreground'
+                            )}
+                          >
+                            <CalendarDays className="h-3 w-3" />
+                            {label}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {task.description && (
@@ -472,17 +514,32 @@ export function ProjectTracker({
                       </p>
                     )}
 
-                    {task.linkId && task.linkUrl && (
-                      <Link
-                        href={`/library/${task.linkId}`}
-                        className="inline-flex items-center gap-1.5 text-xs text-foreground underline-offset-4 hover:underline"
-                      >
-                        <SourceTypeIcon sourceType={task.linkSourceType} className="h-3.5 w-3.5" />
-                        <span className="truncate">
-                          {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
-                        </span>
-                      </Link>
-                    )}
+                    {(() => {
+                      const taskLinks = getTaskLinks(task);
+                      const primaryLink = taskLinks[0];
+                      if (!primaryLink) return null;
+                      const extraCount = taskLinks.length - 1;
+                      return (
+                        <Link
+                          href={`/library/${primaryLink.id}`}
+                          title={taskLinks.map(l => getLinkDisplayTitle(l.title, l.url)).join(', ')}
+                          className="flex w-fit max-w-full min-w-0 items-center gap-1.5 overflow-hidden text-xs text-foreground underline-offset-4 hover:underline"
+                        >
+                          <SourceTypeIcon
+                            sourceType={primaryLink.sourceType}
+                            className="h-3.5 w-3.5 shrink-0"
+                          />
+                          <span className="min-w-0 flex-1 truncate">
+                            {getLinkDisplayTitle(primaryLink.title, primaryLink.url)}
+                          </span>
+                          {extraCount > 0 && (
+                            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                              +{extraCount}
+                            </span>
+                          )}
+                        </Link>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex items-center justify-between gap-2 sm:justify-end shrink-0">
@@ -498,7 +555,11 @@ export function ProjectTracker({
                       </SelectTrigger>
                       <SelectContent>
                         {TASK_COLUMNS.map(col => (
-                          <SelectItem key={col.id} value={col.id}>
+                          <SelectItem
+                            key={col.id}
+                            value={col.id}
+                            disabled={isAutoTaskStatus(col.id)}
+                          >
                             {col.title}
                           </SelectItem>
                         ))}
@@ -545,7 +606,7 @@ export function ProjectTracker({
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-md">
+        <div className="relative flex-1 sm:max-w-md">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
@@ -566,7 +627,7 @@ export function ProjectTracker({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
           <Select
             value={statusFilter}
             onValueChange={v => setStatusFilter(v as 'all' | ProjectStatus)}
@@ -584,7 +645,7 @@ export function ProjectTracker({
             </SelectContent>
           </Select>
 
-          <Button type="button" className="h-9" onClick={openCreateProject}>
+          <Button type="button" className="ml-auto h-9 sm:ml-0" onClick={openCreateProject}>
             <CircleFadingPlus className="h-4 w-4" />
             New Project
           </Button>
@@ -693,6 +754,7 @@ export function ProjectTracker({
                         {PROJECT_STATUSES.map(item => (
                           <DropdownMenuItem
                             key={item.id}
+                            disabled={isAutoProjectStatus(item.id)}
                             onSelect={() => void handleProjectStatusChange(project, item.id)}
                           >
                             {item.label} {project.status === item.id ? '✓' : ''}
@@ -738,12 +800,22 @@ export function ProjectTracker({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+                    {(counts.not_started ?? 0) > 0 && (
+                      <span className="rounded-full border border-border bg-background px-2 py-0.5">
+                        {counts.not_started} Not Started
+                      </span>
+                    )}
                     <span className="rounded-full border border-border bg-background px-2 py-0.5">
                       {counts.todo} Todo
                     </span>
                     <span className="rounded-full border border-border bg-background px-2 py-0.5">
                       {counts.in_progress} In Progress
                     </span>
+                    {(counts.at_risk ?? 0) > 0 && (
+                      <span className="rounded-full bg-red-50 px-2 py-0.5 text-red-700 dark:bg-red-500/15 dark:text-red-300">
+                        {counts.at_risk} At Risk
+                      </span>
+                    )}
                     <span className="rounded-full border border-border bg-background px-2 py-0.5">
                       {counts.done} Done
                     </span>
@@ -752,13 +824,18 @@ export function ProjectTracker({
                         {counts.overdue} Overdue
                       </span>
                     )}
-                    {project.dueDate && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5">
-                        <CalendarDays className="h-3 w-3" />
-                        {format(new Date(project.dueDate), 'MMM d')}
-                      </span>
-                    )}
                   </div>
+
+                  {(() => {
+                    const label = formatDateRange(project.startDate, project.dueDate);
+                    if (!label) return null;
+                    return (
+                      <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+                        <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{label}</span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="mt-4 flex items-center justify-between border-t border-border pt-3">

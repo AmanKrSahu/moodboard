@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { format, formatDistanceToNow, isBefore, startOfDay } from 'date-fns';
+import { formatDistanceToNow, isBefore, startOfDay } from 'date-fns';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -28,7 +28,9 @@ import {
   useTasksQuery,
 } from '@/hooks/api/use-vault';
 import { getLinkDisplayTitle, getPlatformLabel } from '@/lib/utils/source';
+import { formatDateRange, getTaskLinks, getTaskProjects } from '@/lib/utils/task';
 import { useVaultActions } from '@/components/vault/vault-action-context';
+import { useUIStore } from '@/stores/ui-store';
 import type { DashboardData, Project, SavedLink, Task } from '@/types';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -50,6 +52,529 @@ import { CollectionIcon } from '@/components/collections/collection-icon';
 import { LinkThumbnail } from '@/components/links/link-thumbnail';
 
 const MAX_DASHBOARD_ITEMS = 4;
+const MAX_PROJECT_CHART_BARS = 6;
+
+const TASK_STATUS_CHART_META = [
+  {
+    key: 'not_started' as const,
+    label: 'Not Started',
+    shortLabel: 'NS',
+    barClass: 'bg-slate-400 dark:bg-slate-500',
+    dotClass: 'bg-slate-400 dark:bg-slate-500',
+  },
+  {
+    key: 'todo' as const,
+    label: 'Todo',
+    shortLabel: 'Todo',
+    barClass: 'bg-foreground/35',
+    dotClass: 'bg-foreground/35',
+  },
+  {
+    key: 'in_progress' as const,
+    label: 'In Progress',
+    shortLabel: 'Prog',
+    barClass: 'bg-sky-500 dark:bg-sky-400',
+    dotClass: 'bg-sky-500 dark:bg-sky-400',
+  },
+  {
+    key: 'at_risk' as const,
+    label: 'At Risk',
+    shortLabel: 'Risk',
+    barClass: 'bg-rose-500 dark:bg-rose-400',
+    dotClass: 'bg-rose-500 dark:bg-rose-400',
+  },
+  {
+    key: 'done' as const,
+    label: 'Done',
+    shortLabel: 'Done',
+    barClass: 'bg-emerald-500 dark:bg-emerald-400',
+    dotClass: 'bg-emerald-500 dark:bg-emerald-400',
+  },
+] as const;
+
+const PROJECT_STATUS_CHART_META = [
+  {
+    key: 'not_started' as const,
+    label: 'Not Started',
+    barClass: 'bg-slate-400 dark:bg-slate-500',
+    dotClass: 'bg-slate-400 dark:bg-slate-500',
+  },
+  {
+    key: 'active' as const,
+    label: 'Active',
+    barClass: 'bg-sky-500 dark:bg-sky-400',
+    dotClass: 'bg-sky-500 dark:bg-sky-400',
+  },
+  {
+    key: 'on_hold' as const,
+    label: 'On Hold',
+    barClass: 'bg-amber-500 dark:bg-amber-400',
+    dotClass: 'bg-amber-500 dark:bg-amber-400',
+  },
+  {
+    key: 'at_risk' as const,
+    label: 'At Risk',
+    barClass: 'bg-rose-500 dark:bg-rose-400',
+    dotClass: 'bg-rose-500 dark:bg-rose-400',
+  },
+  {
+    key: 'completed' as const,
+    label: 'Done',
+    barClass: 'bg-emerald-500 dark:bg-emerald-400',
+    dotClass: 'bg-emerald-500 dark:bg-emerald-400',
+  },
+] as const;
+
+function ActionQueueChart({ tasks, stats }: { tasks: Task[]; stats: DashboardData['stats'] }) {
+  const statusCounts = React.useMemo(() => {
+    const counts: Record<Task['status'], number> = {
+      not_started: 0,
+      todo: 0,
+      in_progress: 0,
+      at_risk: 0,
+      done: 0,
+    };
+
+    if (tasks.length > 0) {
+      for (const task of tasks) {
+        counts[task.status] = (counts[task.status] ?? 0) + 1;
+      }
+      return counts;
+    }
+
+    const totalFromStats = stats.pendingTasks + stats.completedTasks;
+    if (totalFromStats > 0) {
+      const clampedAtRisk = Math.min(stats.overdueTasks, stats.pendingTasks);
+      counts.at_risk = clampedAtRisk;
+      counts.todo = Math.max(0, stats.pendingTasks - clampedAtRisk);
+      counts.done = stats.completedTasks;
+    }
+    return counts;
+  }, [tasks, stats.pendingTasks, stats.completedTasks, stats.overdueTasks]);
+
+  const priorityCounts = React.useMemo(() => {
+    const counts = { high: 0, medium: 0, low: 0 };
+    for (const task of tasks) {
+      if (task.status === 'done') continue;
+      counts[task.priority] = (counts[task.priority] ?? 0) + 1;
+    }
+    return counts;
+  }, [tasks]);
+
+  const total =
+    statusCounts.not_started +
+    statusCounts.todo +
+    statusCounts.in_progress +
+    statusCounts.at_risk +
+    statusCounts.done;
+
+  if (total === 0) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <SectionEmptyPlaceholder
+          icon={ListChecks}
+          title="All caught up"
+          description="Create tasks to see status distribution and completion insights here."
+        />
+      </div>
+    );
+  }
+
+  const openCount = total - statusCounts.done;
+  const completionPct = Math.round((statusCounts.done / total) * 100);
+  const atRiskCount = statusCounts.at_risk;
+  const maxBarCount = Math.max(1, ...TASK_STATUS_CHART_META.map(m => statusCounts[m.key]));
+  const midLabel = maxBarCount > 1 ? Math.ceil(maxBarCount / 2) : null;
+  const hasOpenPriority =
+    priorityCounts.high > 0 || priorityCounts.medium > 0 || priorityCounts.low > 0;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col justify-between gap-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="grid min-w-0 flex-1 grid-cols-3 gap-3">
+          <div className="min-w-0">
+            <p className="text-2xl font-semibold leading-none tracking-tight text-foreground tabular-nums">
+              {openCount}
+            </p>
+            <p className="mt-1 truncate text-[11px] text-muted-foreground">Open tasks</p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-2xl font-semibold leading-none tracking-tight text-foreground tabular-nums">
+              {completionPct}%
+            </p>
+            <p className="mt-1 truncate text-[11px] text-muted-foreground">Completed</p>
+          </div>
+          <div className="min-w-0">
+            <p
+              className={cn(
+                'text-2xl font-semibold leading-none tracking-tight tabular-nums',
+                atRiskCount > 0 ? 'text-destructive' : 'text-foreground'
+              )}
+            >
+              {atRiskCount}
+            </p>
+            <p className="mt-1 truncate text-[11px] text-muted-foreground">At risk</p>
+          </div>
+        </div>
+        {hasOpenPriority && (
+          <div className="hidden shrink-0 items-center gap-2 rounded-lg bg-muted/55 px-2.5 py-1.5 text-[10px] font-medium text-muted-foreground tabular-nums sm:flex">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-500 dark:bg-rose-400" />
+              {priorityCounts.high}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
+              {priorityCounts.medium}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
+              {priorityCounts.low}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="relative flex min-h-34 flex-1 items-end gap-2 pt-4">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none flex h-full shrink-0 flex-col justify-between pb-6 pr-1 text-right text-[10px] leading-none text-muted-foreground/70 tabular-nums"
+        >
+          <span>{maxBarCount}</span>
+          <span>{midLabel ?? ''}</span>
+          <span>0</span>
+        </div>
+
+        <div className="relative flex h-full min-w-0 flex-1 flex-col">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 bottom-6 flex flex-col justify-between"
+          >
+            <div className="border-t border-dashed border-border/65" />
+            <div className="border-t border-dashed border-border/50" />
+            <div className="border-t border-border/80" />
+          </div>
+
+          <div className="relative z-10 grid h-full min-w-0 flex-1 grid-cols-5 gap-2 sm:gap-3">
+            {TASK_STATUS_CHART_META.map(meta => {
+              const count = statusCounts[meta.key];
+              const pct = Math.round((count / total) * 100);
+              const heightPct =
+                count > 0 ? Math.max(8, Math.round((count / maxBarCount) * 100)) : 0;
+
+              return (
+                <Link
+                  key={meta.key}
+                  href={`/tasks/status/${meta.key}`}
+                  title={`${meta.label}: ${count} ${count === 1 ? 'task' : 'tasks'} (${pct}%)`}
+                  aria-label={`${meta.label}: ${count} ${count === 1 ? 'task' : 'tasks'} (${pct}%)`}
+                  className="group flex h-full min-w-0 flex-col items-center focus-visible:outline-none"
+                >
+                  <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-end gap-1 pb-0.5">
+                    <span
+                      className={cn(
+                        'text-[10px] font-medium leading-none tabular-nums transition-colors',
+                        count > 0
+                          ? 'text-foreground group-hover:text-foreground'
+                          : 'text-muted-foreground/50'
+                      )}
+                    >
+                      {count}
+                    </span>
+                    <div className="flex h-full max-h-24 w-full max-w-9 items-end justify-center">
+                      {count > 0 ? (
+                        <div
+                          className={cn(
+                            'w-full rounded-t-md transition-all duration-300 group-hover:opacity-80',
+                            meta.barClass
+                          )}
+                          style={{ height: `${heightPct}%` }}
+                        />
+                      ) : (
+                        <div className="h-0.5 w-full rounded-full bg-muted" />
+                      )}
+                    </div>
+                  </div>
+                  <span className="flex h-6 w-full items-center justify-center truncate text-[11px] font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+                    {meta.shortLabel}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div className="shrink-0 space-y-2.5">
+        <div className="flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
+          {TASK_STATUS_CHART_META.map(meta => {
+            const count = statusCounts[meta.key];
+            if (count === 0) return null;
+            const pct = Math.round((count / total) * 100);
+            return (
+              <Link
+                key={meta.key}
+                href={`/tasks/status/${meta.key}`}
+                title={`${meta.label}: ${count} (${pct}%)`}
+                aria-label={`${meta.label} segment ${pct}%`}
+                className={cn(
+                  'h-full rounded-full transition-opacity hover:opacity-80',
+                  meta.barClass
+                )}
+                style={{ width: `${(count / total) * 100}%` }}
+              />
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-3 gap-x-2 gap-y-1.5 sm:grid-cols-5">
+          {TASK_STATUS_CHART_META.map(meta => {
+            const count = statusCounts[meta.key];
+            const pct = Math.round((count / total) * 100);
+            return (
+              <Link
+                key={meta.key}
+                href={`/tasks/status/${meta.key}`}
+                className="group min-w-0 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/60"
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dotClass)} />
+                  <span className="truncate text-[10px] text-muted-foreground group-hover:text-foreground">
+                    {meta.shortLabel}
+                  </span>
+                </div>
+                <p className="mt-0.5 flex items-baseline gap-1 pl-3 tabular-nums">
+                  <span className="text-xs font-semibold leading-none text-foreground">
+                    {count}
+                  </span>
+                  <span className="text-[10px] leading-none text-muted-foreground">{pct}%</span>
+                </p>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProjectsChart({
+  projects,
+  totalProjects,
+  activeProjects,
+  overdueTasks,
+}: {
+  projects: Project[];
+  totalProjects: number;
+  activeProjects: number;
+  overdueTasks: number;
+}) {
+  const rankedProjects = React.useMemo(() => {
+    const statusRank: Record<Project['status'], number> = {
+      at_risk: 0,
+      active: 1,
+      not_started: 2,
+      on_hold: 3,
+      completed: 4,
+    };
+
+    const customOrPopulated = projects.filter(
+      p => !p.isDefault || p.taskCounts.total > 0 || projects.length === 1
+    );
+
+    return [...customOrPopulated].sort((a, b) => {
+      const sDiff = statusRank[a.status] - statusRank[b.status];
+      if (sDiff !== 0) return sDiff;
+      if (a.isDefault !== b.isDefault) return a.isDefault ? 1 : -1;
+      if (a.taskCounts.overdue !== b.taskCounts.overdue) {
+        return b.taskCounts.overdue - a.taskCounts.overdue;
+      }
+      if (a.taskCounts.total !== b.taskCounts.total) {
+        return b.taskCounts.total - a.taskCounts.total;
+      }
+      if (a.dueDate && b.dueDate) {
+        return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+      }
+      if (a.dueDate) return -1;
+      if (b.dueDate) return 1;
+      return a.name.localeCompare(b.name);
+    });
+  }, [projects]);
+
+  const statusCounts = React.useMemo(() => {
+    const counts: Record<Project['status'], number> = {
+      not_started: 0,
+      active: 0,
+      on_hold: 0,
+      at_risk: 0,
+      completed: 0,
+    };
+    for (const p of projects) {
+      counts[p.status] = (counts[p.status] ?? 0) + 1;
+    }
+    return counts;
+  }, [projects]);
+
+  if (projects.length === 0) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <SectionEmptyPlaceholder
+          icon={FolderBookmark}
+          title="No projects yet"
+          description="Create a project to group tasks and monitor progress."
+        />
+      </div>
+    );
+  }
+
+  const visibleBars = rankedProjects.slice(0, MAX_PROJECT_CHART_BARS);
+  const remainingCount = Math.max(0, rankedProjects.length - visibleBars.length);
+  const totalTaskUnits = projects.reduce((sum, p) => sum + p.taskCounts.total, 0);
+  const totalDoneUnits = projects.reduce((sum, p) => sum + p.taskCounts.done, 0);
+  const overallProgressPct =
+    totalTaskUnits > 0
+      ? Math.round((totalDoneUnits / totalTaskUnits) * 100)
+      : Math.round((statusCounts.completed / projects.length) * 100);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col justify-between gap-3.5">
+      <div className="grid grid-cols-3 gap-3">
+        <div className="min-w-0">
+          <p className="text-2xl font-semibold leading-none tracking-tight text-foreground tabular-nums">
+            {activeProjects}
+          </p>
+          <p className="mt-1 truncate text-[11px] text-muted-foreground">
+            of {totalProjects} {totalProjects === 1 ? 'project' : 'projects'}
+          </p>
+        </div>
+        <div className="min-w-0">
+          <p className="text-2xl font-semibold leading-none tracking-tight text-foreground tabular-nums">
+            {overallProgressPct}%
+          </p>
+          <p className="mt-1 truncate text-[11px] text-muted-foreground">
+            {totalTaskUnits > 0 ? `${totalDoneUnits}/${totalTaskUnits} tasks` : 'Progress'}
+          </p>
+        </div>
+        <div className="min-w-0">
+          <p
+            className={cn(
+              'text-2xl font-semibold leading-none tracking-tight tabular-nums',
+              overdueTasks > 0 ? 'text-destructive' : 'text-foreground'
+            )}
+          >
+            {overdueTasks}
+          </p>
+          <p className="mt-1 truncate text-[11px] text-muted-foreground">Overdue tasks</p>
+        </div>
+      </div>
+
+      <div className="relative flex min-h-30 flex-1 items-end gap-2 pt-2">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none flex h-full shrink-0 flex-col justify-between pb-6 pr-1 text-right text-[10px] leading-none text-muted-foreground/70 tabular-nums"
+        >
+          <span>100%</span>
+          <span>50%</span>
+          <span>0%</span>
+        </div>
+
+        <div className="relative flex h-full min-w-0 flex-1 flex-col">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 bottom-6 flex flex-col justify-between"
+          >
+            <div className="border-t border-dashed border-border/65" />
+            <div className="border-t border-dashed border-border/50" />
+            <div className="border-t border-border/80" />
+          </div>
+
+          <div
+            className="relative z-10 grid h-full min-w-0 flex-1 gap-2 sm:gap-2.5"
+            style={{
+              gridTemplateColumns: `repeat(${Math.max(visibleBars.length, 1)}, minmax(0, 1fr))`,
+            }}
+          >
+            {visibleBars.map(project => {
+              const { total, done, overdue } = project.taskCounts;
+              const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+              const fillPct = pct > 0 ? Math.max(8, pct) : 0;
+              const tooltip = `${project.name}: ${
+                total === 0 ? 'No tasks' : `${done}/${total} tasks (${pct}%)`
+              }${overdue > 0 ? ` · ${overdue} overdue` : ''}`;
+
+              return (
+                <Link
+                  key={project.id}
+                  href={`/projects/${project.id}`}
+                  title={tooltip}
+                  aria-label={tooltip}
+                  className="group flex h-full min-w-0 flex-col items-center focus-visible:outline-none"
+                >
+                  <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-end gap-1 pb-0.5">
+                    <span className="text-[10px] font-medium leading-none text-muted-foreground tabular-nums transition-colors group-hover:text-foreground">
+                      {pct}%
+                    </span>
+                    <div className="flex h-full max-h-22 w-full max-w-8 items-end overflow-hidden rounded-t-md bg-muted/65">
+                      {fillPct > 0 && (
+                        <div
+                          className="w-full rounded-t-md transition-all duration-300 group-hover:opacity-80"
+                          style={{ height: `${fillPct}%`, backgroundColor: project.color }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                  <span className="flex h-6 w-full items-center justify-center gap-1 px-0.5 text-[11px] font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: project.color }}
+                    />
+                    <span className="truncate">{project.name}</span>
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div className="shrink-0 space-y-2">
+        <div className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-muted">
+          {PROJECT_STATUS_CHART_META.map(meta => {
+            const count = statusCounts[meta.key];
+            if (count === 0) return null;
+            return (
+              <div
+                key={meta.key}
+                title={`${meta.label}: ${count}`}
+                className={cn('h-full rounded-full transition-all', meta.barClass)}
+                style={{ width: `${(count / projects.length) * 100}%` }}
+              />
+            );
+          })}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 overflow-hidden whitespace-nowrap text-[11px]">
+          <div className="flex min-w-0 items-center gap-x-2.5 overflow-hidden">
+            {PROJECT_STATUS_CHART_META.filter(meta => statusCounts[meta.key] > 0).map(meta => (
+              <span key={meta.key} className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+                <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dotClass)} />
+                <span className="text-muted-foreground">{meta.label}</span>
+                <span className="font-semibold text-foreground">{statusCounts[meta.key]}</span>
+              </span>
+            ))}
+          </div>
+          {remainingCount > 0 && (
+            <Link
+              href="/projects"
+              className="shrink-0 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground tabular-nums"
+            >
+              +{remainingCount} more
+            </Link>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function OverflowFooterLink({
   remaining,
@@ -238,39 +763,70 @@ function CompactTaskRow({
             >
               {task.priority}
             </Badge>
-            {task.projectId && task.projectName && !task.projectIsDefault && (
-              <Link
-                href={`/projects/${task.projectId}`}
-                className="inline-flex max-w-35 min-w-0 items-center gap-1 text-muted-foreground hover:text-foreground"
-              >
+            {(() => {
+              const nonDefaultProjects = getTaskProjects(task).filter(p => !p.isDefault);
+              const primaryProject = nonDefaultProjects[0];
+              if (!primaryProject) return null;
+              const extraCount = nonDefaultProjects.length - 1;
+              return (
+                <Link
+                  href={`/projects/${primaryProject.id}`}
+                  title={nonDefaultProjects.map(p => p.name).join(', ')}
+                  className="inline-flex max-w-35 min-w-0 items-center gap-1 text-muted-foreground hover:text-foreground"
+                >
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: primaryProject.color ?? '#64748B' }}
+                  />
+                  <span className="truncate">{primaryProject.name}</span>
+                  {extraCount > 0 && (
+                    <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
+                      +{extraCount}
+                    </span>
+                  )}
+                </Link>
+              );
+            })()}
+            {(() => {
+              const label = formatDateRange(task.startDate, task.dueDate);
+              if (!label) return null;
+              return (
                 <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: task.projectColor ?? '#64748B' }}
-                />
-                <span className="truncate">{task.projectName}</span>
-              </Link>
-            )}
-            {task.dueDate && (
-              <span
-                className={cn(
-                  'inline-flex shrink-0 items-center gap-1 tabular-nums',
-                  task.status !== 'done' &&
-                    isBefore(new Date(task.dueDate), startOfDay(new Date())) &&
-                    'font-medium text-destructive'
-                )}
-              >
-                <CalendarDays className="h-3 w-3" />
-                {format(new Date(task.dueDate), 'MMM d')}
-              </span>
-            )}
-            {task.linkId && task.linkUrl && (
-              <Link
-                href={`/library/${task.linkId}`}
-                className="min-w-0 truncate text-foreground underline-offset-4 hover:underline"
-              >
-                {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
-              </Link>
-            )}
+                  className={cn(
+                    'inline-flex shrink-0 items-center gap-1 tabular-nums',
+                    task.status !== 'done' &&
+                      task.dueDate &&
+                      isBefore(new Date(task.dueDate), startOfDay(new Date())) &&
+                      'font-medium text-destructive'
+                  )}
+                >
+                  <CalendarDays className="h-3 w-3" />
+                  {label}
+                </span>
+              );
+            })()}
+            {(() => {
+              const taskLinks = getTaskLinks(task);
+              const primaryLink = taskLinks[0];
+              if (!primaryLink) return null;
+              const extraCount = taskLinks.length - 1;
+              return (
+                <Link
+                  href={`/library/${primaryLink.id}`}
+                  title={taskLinks.map(l => getLinkDisplayTitle(l.title, l.url)).join(', ')}
+                  className="inline-flex min-w-0 max-w-full items-center gap-1 text-foreground underline-offset-4 hover:underline"
+                >
+                  <span className="truncate">
+                    {getLinkDisplayTitle(primaryLink.title, primaryLink.url)}
+                  </span>
+                  {extraCount > 0 && (
+                    <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
+                      +{extraCount}
+                    </span>
+                  )}
+                </Link>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -314,10 +870,24 @@ function CompactProjectRow({
             <p className="truncate text-sm font-medium text-foreground">{project.name}</p>
             {project.status !== 'active' && (
               <Badge
-                variant={project.status === 'completed' ? 'success' : 'warning'}
+                variant={
+                  project.status === 'completed'
+                    ? 'success'
+                    : project.status === 'at_risk'
+                      ? 'destructive'
+                      : project.status === 'not_started'
+                        ? 'secondary'
+                        : 'warning'
+                }
                 className="shrink-0 px-1.5 py-0 text-[10px]"
               >
-                {project.status === 'completed' ? 'Done' : 'On Hold'}
+                {project.status === 'completed'
+                  ? 'Done'
+                  : project.status === 'at_risk'
+                    ? 'At Risk'
+                    : project.status === 'not_started'
+                      ? 'Not Started'
+                      : 'On Hold'}
               </Badge>
             )}
           </div>
@@ -330,9 +900,11 @@ function CompactProjectRow({
             ) : inProgress > 0 ? (
               <span className="shrink-0">· {inProgress} active</span>
             ) : null}
-            {project.dueDate && (
-              <span className="truncate">· {format(new Date(project.dueDate), 'MMM d')}</span>
-            )}
+            {(() => {
+              const label = formatDateRange(project.startDate, project.dueDate);
+              if (!label) return null;
+              return <span className="truncate">· {label}</span>;
+            })()}
           </div>
         </div>
       </div>
@@ -465,7 +1037,8 @@ export function DashboardClient({
   const allTasks = tasksRes?.data ?? initialTasks;
 
   const [globalQuery, setGlobalQuery] = React.useState('');
-  const [libraryTab, setLibraryTab] = React.useState<'collections' | 'sources'>('collections');
+  const libraryTab = useUIStore(s => s.dashboardLibraryTab);
+  const setLibraryTab = useUIStore(s => s.setDashboardLibraryTab);
 
   const searchResults = React.useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
@@ -497,9 +1070,8 @@ export function DashboardClient({
       const hay = [
         t.title,
         t.description ?? '',
-        t.projectName ?? '',
-        t.linkTitle ?? '',
-        t.linkSourceName ?? '',
+        ...getTaskProjects(t).map(p => p.name),
+        ...getTaskLinks(t).flatMap(link => [link.title ?? '', link.sourceName ?? '']),
         t.collectionName ?? '',
         ...(t.collections?.map(c => c.name) ?? []),
       ]
@@ -601,45 +1173,10 @@ export function DashboardClient({
   ).slice(0, MAX_DASHBOARD_ITEMS);
 
   const visibleRecentLinks = data.recentlySavedLinks.slice(0, MAX_DASHBOARD_ITEMS);
-  const visibleActionTasks = data.actionTasks.slice(0, MAX_DASHBOARD_ITEMS);
   const visibleSources = data.topSources.slice(0, MAX_DASHBOARD_ITEMS);
-
-  const topProjects = React.useMemo(() => {
-    const statusRank: Record<Project['status'], number> = {
-      active: 0,
-      on_hold: 1,
-      completed: 2,
-    };
-
-    const customOrPopulated = data.projects.filter(
-      p => !p.isDefault || p.taskCounts.total > 0 || data.projects.length === 1
-    );
-
-    return [...customOrPopulated]
-      .sort((a, b) => {
-        const sDiff = statusRank[a.status] - statusRank[b.status];
-        if (sDiff !== 0) return sDiff;
-        if (a.isDefault !== b.isDefault) return a.isDefault ? 1 : -1;
-        if (a.taskCounts.overdue !== b.taskCounts.overdue) {
-          return b.taskCounts.overdue - a.taskCounts.overdue;
-        }
-        const aOpen = a.taskCounts.todo + a.taskCounts.in_progress;
-        const bOpen = b.taskCounts.todo + b.taskCounts.in_progress;
-        if (aOpen !== bOpen) return bOpen - aOpen;
-        if (a.dueDate && b.dueDate) {
-          return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
-        }
-        if (a.dueDate) return -1;
-        if (b.dueDate) return 1;
-        return a.name.localeCompare(b.name);
-      })
-      .slice(0, MAX_DASHBOARD_ITEMS);
-  }, [data.projects]);
 
   const projectOverdueTasks = data.projects.reduce((sum, p) => sum + p.taskCounts.overdue, 0);
   const remainingLinks = Math.max(0, data.stats.totalLinks - visibleRecentLinks.length);
-  const remainingTasks = Math.max(0, data.stats.pendingTasks - visibleActionTasks.length);
-  const remainingProjects = Math.max(0, data.projects.length - topProjects.length);
   const remainingCollections = Math.max(0, data.collections.length - topCollections.length);
   const remainingSources = Math.max(0, data.topSources.length - visibleSources.length);
 
@@ -868,28 +1405,7 @@ export function DashboardClient({
             </Link>
           </CardHeader>
           <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {visibleActionTasks.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center">
-                <SectionEmptyPlaceholder
-                  icon={ListChecks}
-                  title="All caught up"
-                  description="Tasks linked to saved links or upcoming due dates appear here."
-                />
-              </div>
-            ) : (
-              <>
-                <div className="space-y-2.5">
-                  {visibleActionTasks.map(task => (
-                    <CompactTaskRow key={task.id} task={task} onComplete={handleMarkDone} />
-                  ))}
-                </div>
-                <OverflowFooterLink
-                  remaining={remainingTasks}
-                  label={remainingTasks === 1 ? 'open task' : 'open tasks'}
-                  href="/tasks"
-                />
-              </>
-            )}
+            <ActionQueueChart tasks={allTasks} stats={data.stats} />
           </CardContent>
         </Card>
       </div>
@@ -926,28 +1442,12 @@ export function DashboardClient({
             </Link>
           </CardHeader>
           <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {topProjects.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center">
-                <SectionEmptyPlaceholder
-                  icon={FolderBookmark}
-                  title="No projects yet"
-                  description="Create a project to group tasks and monitor progress."
-                />
-              </div>
-            ) : (
-              <>
-                <div className="divide-y divide-border/60">
-                  {topProjects.map(project => (
-                    <CompactProjectRow key={project.id} project={project} />
-                  ))}
-                </div>
-                <OverflowFooterLink
-                  remaining={remainingProjects}
-                  label={remainingProjects === 1 ? 'project' : 'projects'}
-                  href="/projects"
-                />
-              </>
-            )}
+            <ProjectsChart
+              projects={data.projects}
+              totalProjects={totalProjects}
+              activeProjects={activeProjects}
+              overdueTasks={projectOverdueTasks}
+            />
           </CardContent>
         </Card>
 

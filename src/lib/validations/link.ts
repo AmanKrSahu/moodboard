@@ -24,7 +24,7 @@ const baseLinkSchema = z.object({
     }),
   collectionId: z.string().uuid('Please select a valid collection.').optional(),
   collectionIds: collectionIdsSchema.optional(),
-  sourceId: z.string().uuid().nullable().optional(),
+  sourceId: z.string().uuid('Please select a valid source.').optional(),
   sourceType: sourceTypeSchema.optional(),
   title: z
     .string()
@@ -68,6 +68,20 @@ const baseLinkSchema = z.object({
 });
 
 export const createLinkSchema = baseLinkSchema.superRefine((val, ctx) => {
+  if (!val.sourceId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['sourceId'],
+      message: 'Please select a source.',
+    });
+  }
+  if (!val.sourceType) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['sourceType'],
+      message: 'Please select a category.',
+    });
+  }
   const hasMany = Array.isArray(val.collectionIds) && val.collectionIds.length > 0;
   const hasOne = Boolean(val.collectionId);
   if (!hasMany && !hasOne) {

@@ -151,6 +151,7 @@ function SourceFormModalInner({
           </Label>
           <div className="flex items-center gap-2">
             <Popover
+              modal
               open={iconPopoverOpen}
               onOpenChange={next => {
                 setIconPopoverOpen(next);

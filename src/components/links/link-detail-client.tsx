@@ -4,10 +4,13 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
+import { formatDateRange } from '@/lib/utils/task';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   CircleFadingPlus,
+  CalendarClock,
   CalendarDays,
   CircleCheck,
   CircleDashed,
@@ -538,6 +541,10 @@ export function LinkDetailClient({ link, linkedTasks }: { link: SavedLink; linke
                         >
                           {task.status === 'done' ? (
                             <CircleCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                          ) : task.status === 'at_risk' ? (
+                            <AlertTriangle className="h-4 w-4 text-red-600 dark:text-red-400" />
+                          ) : task.status === 'not_started' ? (
+                            <CalendarClock className="h-4 w-4 text-slate-500 dark:text-slate-400" />
                           ) : task.status === 'in_progress' ? (
                             <Timer className="h-4 w-4 text-foreground" />
                           ) : (
@@ -568,12 +575,16 @@ export function LinkDetailClient({ link, linkedTasks }: { link: SavedLink; linke
                             >
                               {task.priority}
                             </Badge>
-                            {task.dueDate && (
-                              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
-                                <CalendarDays className="h-3 w-3" />
-                                {format(new Date(task.dueDate), 'MMM d')}
-                              </span>
-                            )}
+                            {(() => {
+                              const label = formatDateRange(task.startDate, task.dueDate);
+                              if (!label) return null;
+                              return (
+                                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
+                                  <CalendarDays className="h-3 w-3" />
+                                  {label}
+                                </span>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>

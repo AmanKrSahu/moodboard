@@ -11,15 +11,18 @@ describe('Application Constants & Collection Seeds', () => {
   it('exports protected routes and Kanban task columns', () => {
     expect(constants.PROTECTED_PREFIXES).toContain('/dashboard');
     expect(constants.AUTH_ROUTES).toEqual(['/login', '/register']);
-    expect(constants.TASK_COLUMNS.map(c => c.id)).toEqual(['todo', 'in_progress', 'done']);
+    expect(constants.TASK_COLUMNS.map(c => c.id)).toEqual([
+      'not_started',
+      'todo',
+      'in_progress',
+      'at_risk',
+      'done',
+    ]);
   });
 
   it('defines default collection seeds in prisma/seed.ts with valid Lucide icons', () => {
     const names = DEFAULT_COLLECTION_SEEDS.map(c => c.name);
-    expect(names).toContain('Ideas & Inspiration');
-    expect(names).toContain('Tech & Tools');
-    expect(names).toContain('Uncategorized');
-    expect(names.length).toBe(8);
+    expect(names).toEqual(['Uncategorized']);
 
     for (const seed of DEFAULT_COLLECTION_SEEDS) {
       expect(LUCIDE_ICON_NAMES).toContain(seed.icon);

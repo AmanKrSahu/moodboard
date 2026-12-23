@@ -137,6 +137,7 @@ model SavedLink {
   linkCollections LinkCollection[]
   linkTags        LinkTag[]
   tasks           Task[]
+  taskLinks       TaskLink[]
 
   @@unique([userId, url], map: "saved_links_user_url_unique")
   @@index([userId], map: "saved_links_user_id_idx")
@@ -185,19 +186,21 @@ model LinkTag {
 }
 
 model Project {
-  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId      String    @map("user_id") @db.Uuid
-  name        String
-  description String?
-  icon        String?
-  color       String    @default("#6366F1")
-  status      String    @default("active")
-  isDefault   Boolean   @default(false) @map("is_default")
-  dueDate     DateTime? @map("due_date") @db.Timestamptz(6)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tasks       Task[]
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String        @map("user_id") @db.Uuid
+  name         String
+  description  String?
+  icon         String?
+  color        String        @default("#6366F1")
+  status       String        @default("active")
+  isDefault    Boolean       @default(false) @map("is_default")
+  startDate    DateTime?     @map("start_date") @db.Timestamptz(6)
+  dueDate      DateTime?     @map("due_date") @db.Timestamptz(6)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks        Task[]
+  taskProjects TaskProject[]
 
   @@unique([userId, name], map: "projects_user_name_unique")
   @@index([userId], map: "projects_user_id_idx")
@@ -205,21 +208,24 @@ model Project {
 }
 
 model Task {
-  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId      String     @map("user_id") @db.Uuid
-  projectId   String?    @map("project_id") @db.Uuid
-  linkId      String?    @map("link_id") @db.Uuid
-  title       String
-  description String?
-  status      String     @default("todo")
-  priority    String     @default("medium")
-  dueDate     DateTime?  @map("due_date") @db.Timestamptz(6)
-  completedAt DateTime?  @map("completed_at") @db.Timestamptz(6)
-  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  project     Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  link        SavedLink? @relation(fields: [linkId], references: [id], onDelete: SetNull)
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String        @map("user_id") @db.Uuid
+  projectId    String?       @map("project_id") @db.Uuid
+  linkId       String?       @map("link_id") @db.Uuid
+  title        String
+  description  String?
+  status       String        @default("todo")
+  priority     String        @default("medium")
+  startDate    DateTime?     @map("start_date") @db.Timestamptz(6)
+  dueDate      DateTime?     @map("due_date") @db.Timestamptz(6)
+  completedAt  DateTime?     @map("completed_at") @db.Timestamptz(6)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project      Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  link         SavedLink?    @relation(fields: [linkId], references: [id], onDelete: SetNull)
+  taskProjects TaskProject[]
+  taskLinks    TaskLink[]
 
   @@index([userId], map: "tasks_user_id_idx")
   @@index([projectId], map: "tasks_project_id_idx")
@@ -228,4 +234,28 @@ model Task {
   @@index([userId, dueDate], map: "tasks_user_due_date_idx")
   @@index([userId, createdAt(sort: Desc)], map: "tasks_user_created_at_idx")
   @@map("tasks")
+}
+
+model TaskProject {
+  taskId    String   @map("task_id") @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, projectId])
+  @@index([projectId], map: "task_projects_project_id_idx")
+  @@map("task_projects")
+}
+
+model TaskLink {
+  taskId    String    @map("task_id") @db.Uuid
+  linkId    String    @map("link_id") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  link      SavedLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, linkId])
+  @@index([linkId], map: "task_links_link_id_idx")
+  @@map("task_links")
 }

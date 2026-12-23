@@ -53,6 +53,7 @@ function CollectionFormModalInner({
 }) {
   const { createCollection, updateCollection } = useCollectionMutations();
   const isEditing = Boolean(editingCollection);
+  const isBuiltIn = editingCollection?.name.trim().toLowerCase() === 'uncategorized';
 
   const [iconPickerOpen, setIconPickerOpen] = React.useState(false);
   const [iconQuery, setIconQuery] = React.useState('');
@@ -97,6 +98,7 @@ function CollectionFormModalInner({
     try {
       const payload: CollectionInput = {
         ...values,
+        name: isBuiltIn && editingCollection ? editingCollection.name : values.name,
         icon: normalizeLucideIconName(values.icon),
       };
 
@@ -235,12 +237,18 @@ function CollectionFormModalInner({
 
             <Input
               id="collection-name"
-              autoFocus
+              autoFocus={!isBuiltIn}
+              disabled={isBuiltIn}
               placeholder="e.g. Design Systems, AI Workflows"
               className="flex-1"
               {...form.register('name')}
             />
           </div>
+          {isBuiltIn && (
+            <p className="text-[11px] text-muted-foreground">
+              Built-in default collection name cannot be changed or deleted.
+            </p>
+          )}
           {form.formState.errors.name && (
             <p className="text-xs text-red-600 dark:text-red-400">
               {form.formState.errors.name.message}

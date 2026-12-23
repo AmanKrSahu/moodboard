@@ -91,48 +91,6 @@ export const DEFAULT_PROJECT_SEEDS: ProjectSeedTemplate[] = [
 
 export const DEFAULT_COLLECTION_SEEDS: CollectionSeedTemplate[] = [
   {
-    name: 'Ideas & Inspiration',
-    description: 'Creative references, interesting concepts, and sparks to revisit.',
-    icon: 'Lightbulb',
-    color: '#F59E0B',
-  },
-  {
-    name: 'Tech & Tools',
-    description: 'Useful apps, software, AI tools, and practical workflows.',
-    icon: 'Cpu',
-    color: '#6366F1',
-  },
-  {
-    name: 'Learning & Guides',
-    description: 'Tutorials, articles, explainers, and deep-dive resources.',
-    icon: 'BookOpen',
-    color: '#0EA5E9',
-  },
-  {
-    name: 'Career & Work',
-    description: 'Professional insights, writing tips, and work frameworks.',
-    icon: 'Briefcase',
-    color: '#8B5CF6',
-  },
-  {
-    name: 'Health & Fitness',
-    description: 'Workouts, nutrition, habits, and everyday wellbeing.',
-    icon: 'Dumbbell',
-    color: '#EF4444',
-  },
-  {
-    name: 'Travel & Places',
-    description: 'Destinations, itineraries, cafes, and spots to visit.',
-    icon: 'Compass',
-    color: '#10B981',
-  },
-  {
-    name: 'Watch & Read Later',
-    description: 'Videos, essays, and threads queued up for later.',
-    icon: 'Bookmark',
-    color: '#EC4899',
-  },
-  {
     name: 'Uncategorized',
     description: 'Quick captures and links waiting to be organized.',
     icon: 'Inbox',

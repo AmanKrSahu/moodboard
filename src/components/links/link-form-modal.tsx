@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ClipboardPaste,
-  Globe,
   Heart,
   LibraryBig,
   Loader2,
@@ -390,6 +389,11 @@ function LinkFormModalInner({
       return;
     }
 
+    if (!sourceId) {
+      setErrorMsg('Please select a source.');
+      return;
+    }
+
     if (collectionIds.length === 0) {
       setErrorMsg('Please select at least one collection.');
       return;
@@ -635,38 +639,31 @@ function LinkFormModalInner({
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor="link-source">Source</Label>
+            <Label htmlFor="link-source" required>
+              Source
+            </Label>
             <Select
-              value={sourceId ?? '__none__'}
+              value={sourceId ?? ''}
               onValueChange={val => {
                 if (val === '__new__') {
                   vaultActions?.openCreateSourceAndSelect(newSourceId => {
                     if (newSourceId) {
                       setSourceId(newSourceId);
                       setManualSourceChosen(true);
+                      setErrorMsg(null);
                     }
                   });
                   return;
                 }
-                if (val === '__none__') {
-                  setSourceId(null);
-                  setManualSourceChosen(true);
-                  return;
-                }
                 setSourceId(val);
                 setManualSourceChosen(true);
+                setErrorMsg(null);
               }}
             >
               <SelectTrigger id="link-source">
                 <SelectValue placeholder="Choose a source" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__none__">
-                  <span className="flex items-center gap-2 text-muted-foreground">
-                    <Globe className="h-3.5 w-3.5 shrink-0" />
-                    <span>No specific source</span>
-                  </span>
-                </SelectItem>
                 {sources.map(src => (
                   <SelectItem key={src.id} value={src.id}>
                     <span className="flex w-full min-w-0 items-center gap-2">
@@ -695,7 +692,9 @@ function LinkFormModalInner({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="link-category">Category</Label>
+            <Label htmlFor="link-category" required>
+              Category
+            </Label>
             <Select
               value={sourceType}
               onValueChange={val => {
