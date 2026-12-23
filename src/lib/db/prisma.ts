@@ -58,29 +58,29 @@ function createPrismaClient(): PrismaClient {
 }
 
 const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined;
-  prismaSchemaSignature: string | undefined;
+  prismaClientsBySignature: Map<string, PrismaClient> | undefined;
 };
 
 let prodPrisma: PrismaClient | undefined;
 
 /**
  * Returns the singleton PrismaClient configured with the Neon Serverless driver adapter.
- * Recreates the dev singleton automatically if the generated schema signature changes after HMR.
+ * In development, instances are keyed by generated schema signature so concurrent Turbopack
+ * HMR chunks never disconnect or ping-pong each other's active Neon pools. Idle connections
+ * are automatically released by `idleTimeoutMillis`.
  */
 export function getPrisma(): PrismaClient {
   if (process.env.NODE_ENV !== 'production') {
-    if (
-      !globalForPrisma.prisma ||
-      globalForPrisma.prismaSchemaSignature !== CURRENT_SCHEMA_SIGNATURE
-    ) {
-      if (globalForPrisma.prisma) {
-        void globalForPrisma.prisma.$disconnect().catch(() => {});
-      }
-      globalForPrisma.prisma = createPrismaClient();
-      globalForPrisma.prismaSchemaSignature = CURRENT_SCHEMA_SIGNATURE;
+    if (!globalForPrisma.prismaClientsBySignature) {
+      globalForPrisma.prismaClientsBySignature = new Map();
     }
-    return globalForPrisma.prisma;
+    const existing = globalForPrisma.prismaClientsBySignature.get(CURRENT_SCHEMA_SIGNATURE);
+    if (existing) {
+      return existing;
+    }
+    const client = createPrismaClient();
+    globalForPrisma.prismaClientsBySignature.set(CURRENT_SCHEMA_SIGNATURE, client);
+    return client;
   }
 
   if (!prodPrisma) {
