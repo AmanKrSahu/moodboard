@@ -17,6 +17,7 @@ import { SOURCE_TYPE_OPTIONS } from '@/constants/sources.constant';
 import { useCollectionsQuery, useLinksQuery } from '@/hooks/api/use-vault';
 import { getLinkDisplayTitle } from '@/lib/utils/source';
 import { useVaultActions } from '@/components/vault/vault-action-context';
+import { useUIStore } from '@/stores/ui-store';
 import type { Collection, SavedLink, SourceType, Tag } from '@/types';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -35,13 +36,16 @@ import { LinkCard } from '@/components/links/link-card';
 import { MultiSelect, type MultiSelectOption } from '@/components/ui/multi-select';
 
 type SortOption = 'newest' | 'oldest' | 'updated' | 'alpha';
-type TaskFilter = 'has_tasks' | 'todo' | 'in_progress' | 'done' | 'no_tasks';
+type TaskFilter =
+  'has_tasks' | 'not_started' | 'todo' | 'in_progress' | 'at_risk' | 'done' | 'no_tasks';
 type DateFilter = 'all' | '7d' | '30d' | '90d';
 
 const TASK_FILTER_OPTIONS: MultiSelectOption[] = [
   { value: 'has_tasks', label: 'Has linked tasks' },
+  { value: 'not_started', label: 'Has Not Started tasks' },
   { value: 'todo', label: 'Has Todo tasks' },
   { value: 'in_progress', label: 'Has In Progress tasks' },
+  { value: 'at_risk', label: 'Has At Risk tasks' },
   { value: 'done', label: 'Has Done tasks' },
   { value: 'no_tasks', label: 'No tasks yet' },
 ];
@@ -100,7 +104,8 @@ export function LinkBrowser({
     return Array.from(tagMap.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [initialTags, links]);
 
-  const [viewMode, setViewMode] = React.useState<'grid' | 'list'>('grid');
+  const viewMode = useUIStore(s => s.linkViewMode);
+  const setViewMode = useUIStore(s => s.setLinkViewMode);
   const [search, setSearch] = React.useState('');
   const [typeFilters, setTypeFilters] = React.useState<SourceType[]>([]);
   const [sourceFilters, setSourceFilters] = React.useState<string[]>(() => {
@@ -144,6 +149,7 @@ export function LinkBrowser({
       sources.map(src => ({
         value: src.id,
         label: src.name,
+        color: src.color,
         icon: (
           <CollectionIcon name={src.icon} className="h-3.5 w-3.5" style={{ color: src.color }} />
         ),
@@ -156,6 +162,7 @@ export function LinkBrowser({
       collections.map(c => ({
         value: c.id,
         label: c.name,
+        color: c.color,
         icon: <CollectionIcon name={c.icon} className="h-3.5 w-3.5" style={{ color: c.color }} />,
       })),
     [collections]
@@ -319,7 +326,7 @@ export function LinkBrowser({
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-md">
+        <div className="relative flex-1 sm:max-w-md">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
@@ -340,7 +347,7 @@ export function LinkBrowser({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
           <div
             className="inline-flex h-9 items-center rounded-full border border-border bg-background p-0.5"
             role="group"
@@ -428,6 +435,7 @@ export function LinkBrowser({
                     value={activeSourceFilters}
                     onChange={handleSourceFiltersChange}
                     placeholder="All sources"
+                    summaryFormat="dots-count"
                   />
                 </div>
               )}
@@ -440,6 +448,7 @@ export function LinkBrowser({
                     value={activeCollectionFilters}
                     onChange={setCollectionFilters}
                     placeholder="All collections"
+                    summaryFormat="dots-count"
                   />
                 </div>
               )}
@@ -498,7 +507,7 @@ export function LinkBrowser({
           </Popover>
 
           <Select value={sortBy} onValueChange={v => setSortBy(v as SortOption)}>
-            <SelectTrigger className="h-9 w-38.75 text-xs">
+            <SelectTrigger className="ml-auto h-9 w-36 text-xs sm:ml-0 sm:w-38.75">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>

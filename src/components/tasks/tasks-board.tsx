@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { format, isBefore, isAfter, addDays, startOfDay, endOfDay } from 'date-fns';
+import { isBefore, isAfter, addDays, startOfDay, endOfDay } from 'date-fns';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -21,6 +21,14 @@ import {
   X,
 } from 'lucide-react';
 import { getLinkDisplayTitle } from '@/lib/utils/source';
+import {
+  compareTasksByPriorityAndDueDate,
+  formatDateRange,
+  getTaskLinks,
+  getTaskProjects,
+  taskBelongsToProject,
+} from '@/lib/utils/task';
+import { isAutoTaskStatus } from '@/lib/utils/status';
 import { SourceTypeIcon } from '@/components/links/link-thumbnail';
 import { DEFAULT_PROJECT_NAME, PROJECT_STATUSES } from '@/constants/projects.constant';
 import { TASK_COLUMNS } from '@/constants/tasks.constant';
@@ -31,6 +39,8 @@ import {
   useOptimisticTaskList,
 } from '@/components/tasks/task-board-helpers';
 import { useVaultActions } from '@/components/vault/vault-action-context';
+import { useTasksFilterStore, type TaskDueFilter } from '@/stores/tasks-filter-store';
+import { useUIStore } from '@/stores/ui-store';
 import type { Collection, Project, ProjectStatus, Task, TaskPriority, TaskStatus } from '@/types';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -56,7 +66,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
-type DueFilter = 'overdue' | 'due_soon' | 'no_due_date';
+type DueFilter = TaskDueFilter;
 
 function priorityBadgeVariant(priority: TaskPriority): 'destructive' | 'warning' | 'secondary' {
   if (priority === 'high') return 'destructive';
@@ -68,21 +78,33 @@ function projectStatusLabel(status: ProjectStatus): string {
   return PROJECT_STATUSES.find(s => s.id === status)?.label ?? 'Active';
 }
 
-function projectStatusBadgeVariant(status: ProjectStatus): 'secondary' | 'warning' | 'success' {
+function projectStatusBadgeVariant(
+  status: ProjectStatus
+): 'destructive' | 'secondary' | 'warning' | 'success' {
   if (status === 'completed') return 'success';
+  if (status === 'at_risk') return 'destructive';
   if (status === 'on_hold') return 'warning';
   return 'secondary';
 }
+
+export const MAX_TASKS_PER_STATUS_PREVIEW = 4;
 
 export function TasksBoard({
   initialTasks,
   collections: initialCollections,
   initialProjects = [],
+  fixedStatus,
+  maxItemsPerStatus,
 }: {
   initialTasks: Task[];
   collections: Collection[];
   initialProjects?: Project[];
+  fixedStatus?: TaskStatus;
+  maxItemsPerStatus?: number;
 }) {
+  const effectiveLimit = fixedStatus
+    ? undefined
+    : (maxItemsPerStatus ?? MAX_TASKS_PER_STATUS_PREVIEW);
   const { openCreateTask, openEditTask, sources } = useVaultActions();
   const { data: tasksResponse } = useTasksQuery(initialTasks);
   const { data: collectionsResponse } = useCollectionsQuery(initialCollections);
@@ -110,36 +132,42 @@ export function TasksBoard({
     handleDeleteTask,
   } = useOptimisticTaskList(serverTasks);
 
-  const [viewMode, setViewMode] = React.useState<'kanban' | 'list'>('kanban');
-  const [search, setSearch] = React.useState('');
-  const [selectedProjectId, setSelectedProjectId] = React.useState<string>('all');
-  const [statusFilters, setStatusFilters] = React.useState<TaskStatus[]>([]);
-  const [priorityFilters, setPriorityFilters] = React.useState<TaskPriority[]>([]);
-  const [dueFilters, setDueFilters] = React.useState<DueFilter[]>([]);
-  const [collectionFilters, setCollectionFilters] = React.useState<string[]>([]);
-  const [sourceFilters, setSourceFilters] = React.useState<string[]>([]);
+  const viewMode = useUIStore(s => s.taskViewMode);
+  const setViewMode = useUIStore(s => s.setTaskViewMode);
+  const search = useTasksFilterStore(s => s.search);
+  const setSearch = useTasksFilterStore(s => s.setSearch);
+  const projectFilters = useTasksFilterStore(s => s.projectFilters);
+  const setProjectFilters = useTasksFilterStore(s => s.setProjectFilters);
+  const statusFilters = useTasksFilterStore(s => s.statusFilters);
+  const setStatusFilters = useTasksFilterStore(s => s.setStatusFilters);
+  const priorityFilters = useTasksFilterStore(s => s.priorityFilters);
+  const setPriorityFilters = useTasksFilterStore(s => s.setPriorityFilters);
+  const dueFilters = useTasksFilterStore(s => s.dueFilters);
+  const setDueFilters = useTasksFilterStore(s => s.setDueFilters);
+  const collectionFilters = useTasksFilterStore(s => s.collectionFilters);
+  const setCollectionFilters = useTasksFilterStore(s => s.setCollectionFilters);
+  const sourceFilters = useTasksFilterStore(s => s.sourceFilters);
+  const setSourceFilters = useTasksFilterStore(s => s.setSourceFilters);
+  const clearFilters = useTasksFilterStore(s => s.clearFilters);
 
   const [draggingTaskId, setDraggingTaskId] = React.useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = React.useState<TaskStatus | null>(null);
 
-  const activeProjectId = React.useMemo(() => {
-    if (selectedProjectId === 'all') return 'all';
-    return projects.some(p => p.id === selectedProjectId) ? selectedProjectId : 'all';
-  }, [selectedProjectId, projects]);
-
-  const selectedProject = React.useMemo(
-    () =>
-      activeProjectId === 'all' ? null : (projects.find(p => p.id === activeProjectId) ?? null),
-    [activeProjectId, projects]
+  const activeProjectFilters = React.useMemo(
+    () => projectFilters.filter(id => projects.some(p => p.id === id)),
+    [projectFilters, projects]
   );
+
+  const selectedProjects = React.useMemo(
+    () => projects.filter(p => activeProjectFilters.includes(p.id)),
+    [activeProjectFilters, projects]
+  );
+
+  const selectedProject = selectedProjects.length === 1 ? selectedProjects[0] : null;
 
   const selectedProjectStats = React.useMemo(() => {
     if (!selectedProject) return null;
-    const projectTasks = tasks.filter(t =>
-      selectedProject.isDefault
-        ? !t.projectId || t.projectId === selectedProject.id
-        : t.projectId === selectedProject.id
-    );
+    const projectTasks = tasks.filter(t => taskBelongsToProject(t, selectedProject));
     const todayStart = startOfDay(new Date());
     let done = 0;
     let overdue = 0;
@@ -162,12 +190,25 @@ export function TasksBoard({
     [sourceFilters, sources]
   );
 
+  const projectOptions = React.useMemo<MultiSelectOption[]>(
+    () =>
+      projects.map(project => ({
+        value: project.id,
+        label: project.name,
+        color: project.color,
+        icon: (
+          <CollectionIcon
+            name={project.icon || (project.isDefault ? 'Inbox' : 'FolderBookmark')}
+            className="h-3.5 w-3.5"
+            style={{ color: project.color }}
+          />
+        ),
+      })),
+    [projects]
+  );
+
   const statusOptions = React.useMemo<MultiSelectOption[]>(
-    () => [
-      { value: 'todo', label: 'Todo' },
-      { value: 'in_progress', label: 'In Progress' },
-      { value: 'done', label: 'Done' },
-    ],
+    () => TASK_COLUMNS.map(col => ({ value: col.id, label: col.title })),
     []
   );
 
@@ -195,6 +236,7 @@ export function TasksBoard({
       ...collections.map(c => ({
         value: c.id,
         label: c.name,
+        color: c.color,
         icon: <CollectionIcon name={c.icon} className="h-3.5 w-3.5" style={{ color: c.color }} />,
       })),
     ],
@@ -206,6 +248,7 @@ export function TasksBoard({
       sources.map(src => ({
         value: src.id,
         label: src.name,
+        color: src.color,
         icon: (
           <CollectionIcon name={src.icon} className="h-3.5 w-3.5" style={{ color: src.color }} />
         ),
@@ -218,71 +261,82 @@ export function TasksBoard({
     const todayStart = startOfDay(new Date());
     const nextWeekEnd = endOfDay(addDays(new Date(), 7));
 
-    return tasks.filter(task => {
-      if (selectedProject) {
-        const matchesSelectedProject = selectedProject.isDefault
-          ? !task.projectId || task.projectId === selectedProject.id
-          : task.projectId === selectedProject.id;
-        if (!matchesSelectedProject) return false;
-      }
+    return tasks
+      .filter(task => {
+        if (selectedProjects.length > 0) {
+          const matchesSelectedProject = selectedProjects.some(project =>
+            taskBelongsToProject(task, project)
+          );
+          if (!matchesSelectedProject) return false;
+        }
 
-      if (statusFilters.length > 0 && !statusFilters.includes(task.status)) return false;
-      if (priorityFilters.length > 0 && !priorityFilters.includes(task.priority)) return false;
-
-      if (activeCollectionFilters.length > 0) {
-        const taskColIds =
-          task.collections && task.collections.length > 0
-            ? task.collections.map(c => c.id)
-            : task.collectionId
-              ? [task.collectionId]
-              : [];
-        const matchesCollection = activeCollectionFilters.some(filterId => {
-          if (filterId === 'standalone') return task.linkId === null;
-          return taskColIds.includes(filterId);
-        });
-        if (!matchesCollection) return false;
-      }
-
-      if (
-        activeSourceFilters.length > 0 &&
-        (!task.linkSourceId || !activeSourceFilters.includes(task.linkSourceId))
-      ) {
-        return false;
-      }
-
-      if (dueFilters.length > 0) {
-        const matchesDue = dueFilters.some(due => {
-          if (due === 'no_due_date') return task.dueDate === null;
-          if (!task.dueDate || task.status === 'done') return false;
-          const d = new Date(task.dueDate);
-          if (due === 'overdue') return isBefore(d, todayStart);
-          if (due === 'due_soon') return !isBefore(d, todayStart) && !isAfter(d, nextWeekEnd);
+        if (fixedStatus) {
+          if (task.status !== fixedStatus) return false;
+        } else if (statusFilters.length > 0 && !statusFilters.includes(task.status)) {
           return false;
-        });
-        if (!matchesDue) return false;
-      }
+        }
+        if (priorityFilters.length > 0 && !priorityFilters.includes(task.priority)) return false;
 
-      if (q) {
-        const haystack = [
-          task.title,
-          task.description ?? '',
-          task.projectName ?? DEFAULT_PROJECT_NAME,
-          task.linkTitle ?? '',
-          task.linkSourceName ?? '',
-          task.collectionName ?? '',
-          ...(task.collections?.map(c => c.name) ?? []),
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
+        const taskLinks = getTaskLinks(task);
 
-      return true;
-    });
+        if (activeCollectionFilters.length > 0) {
+          const taskColIds =
+            task.collections && task.collections.length > 0
+              ? task.collections.map(c => c.id)
+              : task.collectionId
+                ? [task.collectionId]
+                : [];
+          const matchesCollection = activeCollectionFilters.some(filterId => {
+            if (filterId === 'standalone') return taskLinks.length === 0;
+            return taskColIds.includes(filterId);
+          });
+          if (!matchesCollection) return false;
+        }
+
+        if (
+          activeSourceFilters.length > 0 &&
+          !taskLinks.some(link => link.sourceId && activeSourceFilters.includes(link.sourceId))
+        ) {
+          return false;
+        }
+
+        if (dueFilters.length > 0) {
+          const matchesDue = dueFilters.some(due => {
+            if (due === 'no_due_date') return task.dueDate === null;
+            if (!task.dueDate || task.status === 'done') return false;
+            const d = new Date(task.dueDate);
+            if (due === 'overdue') return isBefore(d, todayStart);
+            if (due === 'due_soon') return !isBefore(d, todayStart) && !isAfter(d, nextWeekEnd);
+            return false;
+          });
+          if (!matchesDue) return false;
+        }
+
+        if (q) {
+          const taskProjects = getTaskProjects(task);
+          const haystack = [
+            task.title,
+            task.description ?? '',
+            ...(taskProjects.length > 0
+              ? taskProjects.map(p => p.name)
+              : [task.projectName ?? DEFAULT_PROJECT_NAME]),
+            ...taskLinks.flatMap(link => [link.title ?? '', link.url, link.sourceName ?? '']),
+            task.collectionName ?? '',
+            ...(task.collections?.map(c => c.name) ?? []),
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+
+        return true;
+      })
+      .sort(compareTasksByPriorityAndDueDate);
   }, [
     tasks,
-    selectedProject,
+    selectedProjects,
     search,
+    fixedStatus,
     statusFilters,
     priorityFilters,
     dueFilters,
@@ -290,105 +344,158 @@ export function TasksBoard({
     activeSourceFilters,
   ]);
 
+  const statusTotals = React.useMemo(() => {
+    const counts: Record<TaskStatus, number> = {
+      not_started: 0,
+      todo: 0,
+      in_progress: 0,
+      at_risk: 0,
+      done: 0,
+    };
+    for (const task of filteredTasks) {
+      counts[task.status] = (counts[task.status] ?? 0) + 1;
+    }
+    return counts;
+  }, [filteredTasks]);
+
+  const visibleListTasks = React.useMemo(() => {
+    if (!effectiveLimit) return filteredTasks;
+    const seenPerStatus: Partial<Record<TaskStatus, number>> = {};
+    return filteredTasks.filter(task => {
+      const count = seenPerStatus[task.status] ?? 0;
+      if (count >= effectiveLimit) return false;
+      seenPerStatus[task.status] = count + 1;
+      return true;
+    });
+  }, [filteredTasks, effectiveLimit]);
+
+  const overflowedStatuses = React.useMemo(() => {
+    if (!effectiveLimit) return [];
+    return TASK_COLUMNS.filter(col => statusTotals[col.id] > effectiveLimit).map(col => ({
+      ...col,
+      total: statusTotals[col.id],
+      hidden: statusTotals[col.id] - effectiveLimit,
+    }));
+  }, [statusTotals, effectiveLimit]);
+
   const popoverFilterCount =
-    statusFilters.length +
+    activeProjectFilters.length +
+    (fixedStatus ? 0 : statusFilters.length) +
     priorityFilters.length +
     dueFilters.length +
     activeCollectionFilters.length +
     activeSourceFilters.length;
 
-  const hasFilters = search.trim() !== '' || activeProjectId !== 'all' || popoverFilterCount > 0;
+  const hasFilters = search.trim() !== '' || popoverFilterCount > 0;
 
-  const clearFilters = () => {
-    setSearch('');
-    setSelectedProjectId('all');
-    setStatusFilters([]);
-    setPriorityFilters([]);
-    setDueFilters([]);
-    setCollectionFilters([]);
-    setSourceFilters([]);
-  };
-
-  const resolveTaskProjectId = (projectId: string | null | undefined) => {
+  const resolveTaskProjectId = (projectId: string | null | undefined): string | null => {
     if (projectId && projects.some(p => p.id === projectId)) return projectId;
     return (
       projects.find(p => p.isDefault || p.name.toLowerCase() === DEFAULT_PROJECT_NAME.toLowerCase())
-        ?.id ?? 'all'
+        ?.id ?? null
     );
   };
 
-  const renderTaskMenu = (task: Task) => (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
-          aria-label={`Actions for ${task.title}`}
-        >
-          <Ellipsis className="h-4 w-4" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuLabel>Move to</DropdownMenuLabel>
-        {TASK_COLUMNS.filter(c => c.id !== task.status).map(col => (
-          <DropdownMenuItem key={col.id} onSelect={() => handleStatusChange(task, col.id)}>
-            <ArrowRight className="h-3.5 w-3.5" />
-            {col.title}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Priority</DropdownMenuLabel>
-        {(['high', 'medium', 'low'] as TaskPriority[]).map(p => (
-          <DropdownMenuItem
-            key={p}
-            onSelect={() => handlePriorityChange(task, p)}
-            className="capitalize"
+  const selectSingleProjectFilter = (projectId: string | null | undefined) => {
+    const resolved = resolveTaskProjectId(projectId);
+    setProjectFilters(resolved ? [resolved] : []);
+  };
+
+  const renderTaskMenu = (task: Task) => {
+    const taskLinks = getTaskLinks(task);
+    const primaryLink = taskLinks[0] ?? null;
+
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+            aria-label={`Actions for ${task.title}`}
           >
-            {p} {task.priority === p ? '✓' : ''}
+            <Ellipsis className="h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuLabel>Move to</DropdownMenuLabel>
+          {TASK_COLUMNS.filter(c => c.id !== task.status).map(col => (
+            <DropdownMenuItem
+              key={col.id}
+              disabled={isAutoTaskStatus(col.id)}
+              onSelect={() => handleStatusChange(task, col.id)}
+            >
+              <ArrowRight className="h-3.5 w-3.5" />
+              <span className="flex-1">{col.title}</span>
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>Priority</DropdownMenuLabel>
+          {(['high', 'medium', 'low'] as TaskPriority[]).map(p => (
+            <DropdownMenuItem
+              key={p}
+              onSelect={() => handlePriorityChange(task, p)}
+              className="capitalize"
+            >
+              {p} {task.priority === p ? '✓' : ''}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => openEditTask(task)}>
+            <SquarePen className="h-4 w-4" />
+            Edit task
           </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => openEditTask(task)}>
-          <SquarePen className="h-4 w-4" />
-          Edit task
-        </DropdownMenuItem>
-        {task.projectId && (
-          <DropdownMenuItem asChild>
-            <Link href={`/projects/${task.projectId}`}>
-              <FolderBookmark className="h-4 w-4" />
-              Open project
-            </Link>
+          {task.projectId && (
+            <DropdownMenuItem asChild>
+              <Link href={`/projects/${task.projectId}`}>
+                <FolderBookmark className="h-4 w-4" />
+                Open project
+              </Link>
+            </DropdownMenuItem>
+          )}
+          {taskLinks.length === 1 && primaryLink && (
+            <>
+              <DropdownMenuItem asChild>
+                <Link href={`/library/${primaryLink.id}`}>
+                  <SourceTypeIcon sourceType={primaryLink.sourceType} className="h-4 w-4" />
+                  View source link
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a href={primaryLink.url} target="_blank" rel="noopener noreferrer">
+                  <ArrowUpRight className="h-4 w-4" />
+                  Open link
+                </a>
+              </DropdownMenuItem>
+            </>
+          )}
+          {taskLinks.length > 1 && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Source links ({taskLinks.length})</DropdownMenuLabel>
+              {taskLinks.map(item => (
+                <DropdownMenuItem key={item.id} asChild>
+                  <Link href={`/library/${item.id}`}>
+                    <SourceTypeIcon sourceType={item.sourceType} className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{getLinkDisplayTitle(item.title, item.url)}</span>
+                  </Link>
+                </DropdownMenuItem>
+              ))}
+            </>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() => setDeletingTask(task)}
+            className="text-red-600 focus:text-red-600 dark:text-red-400"
+          >
+            <Trash2 className="h-4 w-4" />
+            Delete task
           </DropdownMenuItem>
-        )}
-        {task.linkId && (
-          <DropdownMenuItem asChild>
-            <Link href={`/library/${task.linkId}`}>
-              <SourceTypeIcon sourceType={task.linkSourceType} className="h-4 w-4" />
-              View source link
-            </Link>
-          </DropdownMenuItem>
-        )}
-        {task.linkUrl && (
-          <DropdownMenuItem asChild>
-            <a href={task.linkUrl} target="_blank" rel="noopener noreferrer">
-              <ArrowUpRight className="h-4 w-4" />
-              Open link
-            </a>
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onSelect={() => setDeletingTask(task)}
-          className="text-red-600 focus:text-red-600 dark:text-red-400"
-        >
-          <Trash2 className="h-4 w-4" />
-          Delete task
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
 
   const defaultCreateProjectId = selectedProject ? selectedProject.id : null;
 
@@ -417,47 +524,7 @@ export function TasksBoard({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {projects.length > 0 && (
-            <Select value={activeProjectId} onValueChange={setSelectedProjectId}>
-              <SelectTrigger
-                className="h-9 w-full bg-card text-xs sm:w-46"
-                aria-label="Filter by project"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  {selectedProject ? (
-                    <CollectionIcon
-                      name={
-                        selectedProject.icon ||
-                        (selectedProject.isDefault ? 'Inbox' : 'FolderBookmark')
-                      }
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{ color: selectedProject.color }}
-                    />
-                  ) : (
-                    <FolderBookmark className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <SelectValue placeholder="All projects" />
-                </div>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All projects</SelectItem>
-                {projects.map(project => (
-                  <SelectItem key={project.id} value={project.id}>
-                    <span className="inline-flex items-center gap-2">
-                      <CollectionIcon
-                        name={project.icon || (project.isDefault ? 'Inbox' : 'FolderBookmark')}
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: project.color }}
-                      />
-                      <span className="truncate">{project.name}</span>
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-
+        <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap">
           <Popover>
             <PopoverTrigger asChild>
               <Button
@@ -492,16 +559,38 @@ export function TasksBoard({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 items-start gap-2.5">
+              {projects.length > 0 && (
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] text-muted-foreground">Status</Label>
+                  <Label className="text-[11px] text-muted-foreground">Project</Label>
                   <MultiSelect
-                    options={statusOptions}
-                    value={statusFilters}
-                    onChange={vals => setStatusFilters(vals as TaskStatus[])}
-                    placeholder="All statuses"
+                    options={projectOptions}
+                    value={activeProjectFilters}
+                    onChange={setProjectFilters}
+                    placeholder="All projects"
+                    summaryFormat="dots-count"
+                    searchable
+                    searchPlaceholder="Filter projects..."
                   />
                 </div>
+              )}
+
+              <div
+                className={cn(
+                  'grid items-start gap-2.5',
+                  fixedStatus ? 'grid-cols-1' : 'grid-cols-2'
+                )}
+              >
+                {!fixedStatus && (
+                  <div className="space-y-1.5">
+                    <Label className="text-[11px] text-muted-foreground">Status</Label>
+                    <MultiSelect
+                      options={statusOptions}
+                      value={statusFilters}
+                      onChange={vals => setStatusFilters(vals as TaskStatus[])}
+                      placeholder="All statuses"
+                    />
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <Label className="text-[11px] text-muted-foreground">Priority</Label>
@@ -531,6 +620,7 @@ export function TasksBoard({
                   value={activeCollectionFilters}
                   onChange={setCollectionFilters}
                   placeholder="All collections"
+                  summaryFormat="dots-count"
                 />
               </div>
 
@@ -542,6 +632,7 @@ export function TasksBoard({
                     value={activeSourceFilters}
                     onChange={setSourceFilters}
                     placeholder="All sources"
+                    summaryFormat="dots-count"
                   />
                 </div>
               )}
@@ -587,8 +678,15 @@ export function TasksBoard({
 
           <Button
             type="button"
-            className="h-9"
-            onClick={() => openCreateTask({ defaultProjectId: defaultCreateProjectId })}
+            className="ml-auto h-9 lg:ml-0"
+            onClick={() =>
+              openCreateTask({
+                defaultProjectId: defaultCreateProjectId,
+                ...(fixedStatus && !isAutoTaskStatus(fixedStatus)
+                  ? { defaultStatus: fixedStatus }
+                  : {}),
+              })
+            }
           >
             <CircleFadingPlus className="h-4 w-4" />
             New Task
@@ -666,7 +764,7 @@ export function TasksBoard({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                onClick={() => setSelectedProjectId('all')}
+                onClick={() => setProjectFilters([])}
                 aria-label="Clear project filter"
                 className="h-7 w-7 text-muted-foreground hover:text-foreground"
               >
@@ -692,223 +790,338 @@ export function TasksBoard({
         </div>
       )}
 
-      {/* Kanban View */}
+      {/* Kanban / Grid View */}
       {viewMode === 'kanban' ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {TASK_COLUMNS.map(col => {
-            const Icon = col.icon;
-            const colTasks = filteredTasks.filter(t => t.status === col.id);
-            const isDropTarget = dragOverCol === col.id;
+        <div
+          className={cn(
+            'grid grid-cols-1 gap-3.5',
+            !fixedStatus && 'sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5'
+          )}
+        >
+          {(fixedStatus ? TASK_COLUMNS.filter(c => c.id === fixedStatus) : TASK_COLUMNS).map(
+            col => {
+              const Icon = col.icon;
+              const colTasks = filteredTasks.filter(t => t.status === col.id);
+              const visibleColTasks = effectiveLimit ? colTasks.slice(0, effectiveLimit) : colTasks;
+              const hiddenCount = Math.max(0, colTasks.length - visibleColTasks.length);
+              const isAutoCol = isAutoTaskStatus(col.id);
+              const isDropTarget = dragOverCol === col.id && !isAutoCol;
 
-            return (
-              <section
-                key={col.id}
-                onDragOver={e => {
-                  e.preventDefault();
-                  setDragOverCol(col.id);
-                }}
-                onDragLeave={() => {
-                  if (dragOverCol === col.id) setDragOverCol(null);
-                }}
-                onDrop={e => {
-                  e.preventDefault();
-                  setDragOverCol(null);
-                  const id = e.dataTransfer.getData('text/plain') || draggingTaskId;
-                  setDraggingTaskId(null);
-                  if (!id) return;
-                  const target = tasks.find(t => t.id === id);
-                  if (target) {
-                    void handleStatusChange(target, col.id);
-                  }
-                }}
-                className={cn(
-                  'flex min-h-60 flex-col rounded-2xl border border-border/80 bg-muted/35 p-3 transition-colors dark:bg-muted/20',
-                  isDropTarget && 'border-primary/60 bg-muted/65'
-                )}
-              >
-                <div className="flex items-center justify-between px-1 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Icon className={cn('h-4 w-4', col.accentClass)} />
-                    <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                      {col.title}
-                    </h2>
-                    <span className="rounded-full bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground border border-border tabular-nums">
-                      {colTasks.length}
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                    onClick={() =>
-                      openCreateTask({
-                        defaultStatus: col.id,
-                        defaultProjectId: defaultCreateProjectId,
-                      })
+              return (
+                <section
+                  key={col.id}
+                  onDragOver={e => {
+                    if (isAutoCol || fixedStatus) return;
+                    e.preventDefault();
+                    setDragOverCol(col.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverCol === col.id) setDragOverCol(null);
+                  }}
+                  onDrop={e => {
+                    if (fixedStatus) return;
+                    e.preventDefault();
+                    setDragOverCol(null);
+                    const id = e.dataTransfer.getData('text/plain') || draggingTaskId;
+                    setDraggingTaskId(null);
+                    if (!id) return;
+                    const target = tasks.find(t => t.id === id);
+                    if (target) {
+                      void handleStatusChange(target, col.id);
                     }
-                    aria-label={`Add task to ${col.title}`}
-                    title={`Add task to ${col.title}`}
-                  >
-                    <CircleFadingPlus className="h-4 w-4" />
-                  </Button>
-                </div>
-
-                <div className="flex-1 space-y-2.5">
-                  {colTasks.length === 0 ? (
-                    <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-border bg-background/60 px-4 text-center text-xs text-muted-foreground">
-                      No tasks in {col.title}
-                    </div>
-                  ) : (
-                    colTasks.map(task => {
-                      const overdue =
-                        task.dueDate &&
-                        task.status !== 'done' &&
-                        isBefore(new Date(task.dueDate), startOfDay(new Date()));
-
-                      return (
-                        <div
-                          key={task.id}
-                          draggable
-                          onDragStart={e => {
-                            setDraggingTaskId(task.id);
-                            e.dataTransfer.setData('text/plain', task.id);
-                          }}
-                          onDragEnd={() => {
-                            setDraggingTaskId(null);
-                            setDragOverCol(null);
-                          }}
-                          className={cn(
-                            'rounded-xl border border-border bg-card p-3.5 shadow-2xs transition-all hover:border-foreground/20 cursor-grab active:cursor-grabbing',
-                            draggingTaskId === task.id && 'opacity-50'
-                          )}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openEditTask(task)}
-                              className={cn(
-                                'text-left text-sm font-medium leading-snug text-foreground hover:opacity-75 cursor-pointer',
-                                task.status === 'done' && 'line-through text-muted-foreground'
-                              )}
-                            >
-                              {task.title}
-                            </button>
-                            {renderTaskMenu(task)}
-                          </div>
-
-                          {task.description && (
-                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                              {task.description}
-                            </p>
-                          )}
-
-                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
-                              <Badge
-                                variant={priorityBadgeVariant(task.priority)}
-                                className="px-2 py-0 text-[10px] capitalize"
-                              >
-                                {task.priority}
-                              </Badge>
-
-                              {(task.projectName || projects.length > 0) && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setSelectedProjectId(resolveTaskProjectId(task.projectId))
-                                  }
-                                  title={`Filter by ${task.projectName ?? DEFAULT_PROJECT_NAME}`}
-                                  className="inline-flex max-w-36 items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
-                                >
-                                  <span
-                                    className="h-2 w-2 shrink-0 rounded-full"
-                                    style={{
-                                      backgroundColor: task.projectColor ?? '#64748B',
-                                    }}
-                                  />
-                                  <span className="truncate">
-                                    {task.projectName ?? DEFAULT_PROJECT_NAME}
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-
-                            {task.dueDate && (
-                              <span
-                                className={cn(
-                                  'inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums',
-                                  overdue ? 'font-medium text-destructive' : 'text-muted-foreground'
-                                )}
-                              >
-                                <CalendarDays className="h-3 w-3" />
-                                {format(new Date(task.dueDate), 'MMM d')}
-                              </span>
-                            )}
-                          </div>
-
-                          {task.linkId && task.linkUrl && (
-                            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2">
-                              <Link
-                                href={`/library/${task.linkId}`}
-                                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground underline-offset-4 hover:underline truncate"
-                              >
-                                <SourceTypeIcon
-                                  sourceType={task.linkSourceType}
-                                  className="h-3 w-3 shrink-0"
-                                />
-                                <span className="truncate">
-                                  {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
-                                </span>
-                              </Link>
-                              {task.collectionName && (
-                                <span
-                                  title={
-                                    task.collections && task.collections.length > 0
-                                      ? task.collections.map(c => c.name).join(', ')
-                                      : task.collectionName
-                                  }
-                                  className="shrink-0 text-[10px] text-muted-foreground"
-                                >
-                                  {task.collectionName}
-                                  {task.collections && task.collections.length > 1
-                                    ? ` +${task.collections.length - 1}`
-                                    : ''}
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Accessible Mobile & Keyboard Status Switcher */}
-                          <div className="mt-2.5 flex items-center gap-1 border-t border-border/60 pt-2 lg:hidden">
-                            {TASK_COLUMNS.map(targetCol => (
-                              <button
-                                key={targetCol.id}
-                                type="button"
-                                onClick={() => handleStatusChange(task, targetCol.id)}
-                                className={cn(
-                                  'flex-1 rounded-full py-1 text-[11px] font-medium transition-colors cursor-pointer',
-                                  task.status === targetCol.id
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'bg-muted text-muted-foreground hover:text-foreground'
-                                )}
-                              >
-                                {targetCol.title}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })
+                  }}
+                  className={cn(
+                    'flex min-h-60 flex-col rounded-2xl border border-border/80 bg-muted/35 p-3 transition-colors dark:bg-muted/20',
+                    isDropTarget && 'border-primary/60 bg-muted/65'
                   )}
-                </div>
-              </section>
-            );
-          })}
+                >
+                  <div className="flex items-center justify-between gap-2 px-1 pb-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Icon className={cn('h-4 w-4 shrink-0', col.accentClass)} />
+                      {fixedStatus ? (
+                        <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">
+                          {col.title}
+                        </h2>
+                      ) : (
+                        <Link
+                          href={`/tasks/status/${col.id}`}
+                          className="truncate text-sm font-semibold tracking-tight text-foreground underline-offset-4 hover:underline"
+                        >
+                          <h2>{col.title}</h2>
+                        </Link>
+                      )}
+                      <span className="shrink-0 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                        {colTasks.length}
+                      </span>
+                    </div>
+                    {isAutoCol ? (
+                      <span className="shrink-0 rounded-full border border-border/70 bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        Auto
+                      </span>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+                        onClick={() =>
+                          openCreateTask({
+                            defaultStatus: col.id,
+                            defaultProjectId: defaultCreateProjectId,
+                          })
+                        }
+                        aria-label={`Add task to ${col.title}`}
+                        title={`Add task to ${col.title}`}
+                      >
+                        <CircleFadingPlus className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+
+                  <div
+                    className={cn(
+                      'flex-1',
+                      fixedStatus
+                        ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'
+                        : 'space-y-2.5'
+                    )}
+                  >
+                    {colTasks.length === 0 ? (
+                      <div
+                        className={cn(
+                          'flex h-28 items-center justify-center rounded-xl border border-dashed border-border bg-background/60 px-4 text-center text-xs text-muted-foreground',
+                          fixedStatus && 'sm:col-span-2 lg:col-span-3'
+                        )}
+                      >
+                        No tasks in {col.title}
+                      </div>
+                    ) : (
+                      visibleColTasks.map(task => {
+                        const overdue =
+                          task.dueDate &&
+                          task.status !== 'done' &&
+                          isBefore(new Date(task.dueDate), startOfDay(new Date()));
+
+                        return (
+                          <div
+                            key={task.id}
+                            draggable
+                            onDragStart={e => {
+                              setDraggingTaskId(task.id);
+                              e.dataTransfer.setData('text/plain', task.id);
+                            }}
+                            onDragEnd={() => {
+                              setDraggingTaskId(null);
+                              setDragOverCol(null);
+                            }}
+                            className={cn(
+                              'rounded-xl border border-border bg-card p-3.5 shadow-2xs transition-all hover:border-foreground/20 cursor-grab active:cursor-grabbing',
+                              draggingTaskId === task.id && 'opacity-50'
+                            )}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openEditTask(task)}
+                                className={cn(
+                                  'text-left text-sm font-medium leading-snug text-foreground hover:opacity-75 cursor-pointer',
+                                  task.status === 'done' && 'line-through text-muted-foreground'
+                                )}
+                              >
+                                {task.title}
+                              </button>
+                              {renderTaskMenu(task)}
+                            </div>
+
+                            {task.description && (
+                              <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                                {task.description}
+                              </p>
+                            )}
+
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                <Badge
+                                  variant={priorityBadgeVariant(task.priority)}
+                                  className="px-2 py-0 text-[10px] capitalize"
+                                >
+                                  {task.priority}
+                                </Badge>
+
+                                {(() => {
+                                  const taskProjects = getTaskProjects(task);
+                                  const primaryProject = taskProjects[0];
+                                  const extraProjectCount = Math.max(0, taskProjects.length - 1);
+                                  if (!primaryProject && projects.length === 0) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => selectSingleProjectFilter(primaryProject?.id)}
+                                      title={
+                                        taskProjects.length > 0
+                                          ? `Filter by ${taskProjects.map(p => p.name).join(', ')}`
+                                          : `Filter by ${DEFAULT_PROJECT_NAME}`
+                                      }
+                                      className="inline-flex max-w-36 items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                                    >
+                                      <span
+                                        className="h-2 w-2 shrink-0 rounded-full"
+                                        style={{
+                                          backgroundColor: primaryProject?.color ?? '#64748B',
+                                        }}
+                                      />
+                                      <span className="truncate">
+                                        {primaryProject?.name ?? DEFAULT_PROJECT_NAME}
+                                      </span>
+                                      {extraProjectCount > 0 && (
+                                        <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
+                                          +{extraProjectCount}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })()}
+                              </div>
+
+                              {(() => {
+                                const label = formatDateRange(task.startDate, task.dueDate);
+                                if (!label) return null;
+                                return (
+                                  <span
+                                    className={cn(
+                                      'inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums',
+                                      overdue
+                                        ? 'font-medium text-destructive'
+                                        : 'text-muted-foreground'
+                                    )}
+                                  >
+                                    <CalendarDays className="h-3 w-3" />
+                                    {label}
+                                  </span>
+                                );
+                              })()}
+                            </div>
+
+                            {(() => {
+                              const taskLinks = getTaskLinks(task);
+                              const primaryLink = taskLinks[0];
+                              if (!primaryLink) return null;
+                              const extraCount = taskLinks.length - 1;
+                              const allTitles = taskLinks
+                                .map(l => getLinkDisplayTitle(l.title, l.url))
+                                .join(', ');
+                              return (
+                                <div className="mt-2.5 flex min-w-0 items-center justify-between gap-2 border-t border-border/60 pt-2">
+                                  <Link
+                                    href={`/library/${primaryLink.id}`}
+                                    title={allTitles}
+                                    className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] font-medium text-foreground underline-offset-4 hover:underline"
+                                  >
+                                    <SourceTypeIcon
+                                      sourceType={primaryLink.sourceType}
+                                      className="h-3 w-3 shrink-0"
+                                    />
+                                    <span className="min-w-0 flex-1 truncate">
+                                      {getLinkDisplayTitle(primaryLink.title, primaryLink.url)}
+                                    </span>
+                                    {extraCount > 0 && (
+                                      <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                                        +{extraCount}
+                                      </span>
+                                    )}
+                                  </Link>
+                                  {task.collectionName && (
+                                    <span
+                                      title={
+                                        task.collections && task.collections.length > 0
+                                          ? task.collections.map(c => c.name).join(', ')
+                                          : task.collectionName
+                                      }
+                                      className="shrink-0 text-[10px] text-muted-foreground"
+                                    >
+                                      {task.collectionName}
+                                      {task.collections && task.collections.length > 1
+                                        ? ` +${task.collections.length - 1}`
+                                        : ''}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
+
+                            {/* Accessible Mobile & Keyboard Status Switcher */}
+                            <div className="mt-2.5 flex flex-wrap items-center gap-1 border-t border-border/60 pt-2 lg:hidden">
+                              {TASK_COLUMNS.map(targetCol => {
+                                const disabled = isAutoTaskStatus(targetCol.id);
+                                return (
+                                  <button
+                                    key={targetCol.id}
+                                    type="button"
+                                    disabled={disabled}
+                                    onClick={() => handleStatusChange(task, targetCol.id)}
+                                    className={cn(
+                                      'min-w-fit flex-1 rounded-full px-2 py-1 text-[11px] font-medium transition-colors',
+                                      disabled
+                                        ? task.status === targetCol.id
+                                          ? 'cursor-not-allowed bg-primary/80 text-primary-foreground opacity-85'
+                                          : 'cursor-not-allowed bg-muted/60 text-muted-foreground/60'
+                                        : 'cursor-pointer',
+                                      !disabled &&
+                                        (task.status === targetCol.id
+                                          ? 'bg-primary text-primary-foreground'
+                                          : 'bg-muted text-muted-foreground hover:text-foreground')
+                                    )}
+                                  >
+                                    {targetCol.title}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {!fixedStatus && hiddenCount > 0 && (
+                    <Link
+                      href={`/tasks/status/${col.id}`}
+                      className="mt-2.5 flex items-center justify-between rounded-xl border border-border/70 bg-card/80 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+                    >
+                      <span>
+                        View all {colTasks.length} {col.title}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                    </Link>
+                  )}
+                </section>
+              );
+            }
+          )}
         </div>
       ) : (
         /* List View */
         <div className="space-y-3">
+          {!fixedStatus && (
+            <nav aria-label="Task status pages" className="flex flex-wrap items-center gap-1.5">
+              {TASK_COLUMNS.map(col => {
+                const Icon = col.icon;
+                const count = statusTotals[col.id];
+                return (
+                  <Link
+                    key={col.id}
+                    href={`/tasks/status/${col.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+                  >
+                    <Icon className={cn('h-3.5 w-3.5 shrink-0', col.accentClass)} />
+                    <span>{col.title}</span>
+                    <span className="tabular-nums text-foreground">{count}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+          )}
+
           {filteredTasks.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card px-6 py-14 text-center">
               <ListChecks className="h-8 w-8 text-muted-foreground" />
@@ -940,12 +1153,12 @@ export function TasksBoard({
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3">Priority</th>
                       <th className="px-4 py-3">Source Link</th>
-                      <th className="px-4 py-3">Due</th>
+                      <th className="px-4 py-3">Dates</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {filteredTasks.map(task => {
+                    {visibleListTasks.map(task => {
                       const overdue =
                         task.dueDate &&
                         task.status !== 'done' &&
@@ -958,7 +1171,7 @@ export function TasksBoard({
                               type="button"
                               onClick={() => openEditTask(task)}
                               className={cn(
-                                'text-left font-medium text-foreground hover:opacity-75 cursor-pointer',
+                                'wrap-break-word text-left font-medium text-foreground hover:opacity-75 cursor-pointer',
                                 task.status === 'done' && 'line-through text-muted-foreground'
                               )}
                             >
@@ -971,21 +1184,36 @@ export function TasksBoard({
                             )}
                           </td>
                           <td className="max-w-44 px-4 py-3">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSelectedProjectId(resolveTaskProjectId(task.projectId))
-                              }
-                              className="inline-flex max-w-full items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
-                            >
-                              <span
-                                className="h-2 w-2 shrink-0 rounded-full"
-                                style={{ backgroundColor: task.projectColor ?? '#64748B' }}
-                              />
-                              <span className="truncate">
-                                {task.projectName ?? DEFAULT_PROJECT_NAME}
-                              </span>
-                            </button>
+                            {(() => {
+                              const taskProjects = getTaskProjects(task);
+                              const primaryProject = taskProjects[0];
+                              const extraProjectCount = Math.max(0, taskProjects.length - 1);
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => selectSingleProjectFilter(primaryProject?.id)}
+                                  title={
+                                    taskProjects.length > 0
+                                      ? taskProjects.map(p => p.name).join(', ')
+                                      : DEFAULT_PROJECT_NAME
+                                  }
+                                  className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                                >
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-full"
+                                    style={{ backgroundColor: primaryProject?.color ?? '#64748B' }}
+                                  />
+                                  <span className="truncate">
+                                    {primaryProject?.name ?? DEFAULT_PROJECT_NAME}
+                                  </span>
+                                  {extraProjectCount > 0 && (
+                                    <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
+                                      +{extraProjectCount}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })()}
                           </td>
                           <td className="px-4 py-3">
                             <Select
@@ -996,9 +1224,15 @@ export function TasksBoard({
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="todo">Todo</SelectItem>
-                                <SelectItem value="in_progress">In Progress</SelectItem>
-                                <SelectItem value="done">Done</SelectItem>
+                                {TASK_COLUMNS.map(col => (
+                                  <SelectItem
+                                    key={col.id}
+                                    value={col.id}
+                                    disabled={isAutoTaskStatus(col.id)}
+                                  >
+                                    {col.title}
+                                  </SelectItem>
+                                ))}
                               </SelectContent>
                             </Select>
                           </td>
@@ -1011,22 +1245,37 @@ export function TasksBoard({
                             </Badge>
                           </td>
                           <td className="max-w-55 px-4 py-3">
-                            {task.linkId && task.linkUrl ? (
-                              <Link
-                                href={`/library/${task.linkId}`}
-                                className="inline-flex max-w-full items-center gap-1.5 text-xs text-foreground underline-offset-4 hover:underline truncate"
-                              >
-                                <SourceTypeIcon
-                                  sourceType={task.linkSourceType}
-                                  className="h-3.5 w-3.5 shrink-0"
-                                />
-                                <span className="truncate">
-                                  {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
-                                </span>
-                              </Link>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">—</span>
-                            )}
+                            {(() => {
+                              const taskLinks = getTaskLinks(task);
+                              const primaryLink = taskLinks[0];
+                              if (!primaryLink) {
+                                return <span className="text-xs text-muted-foreground">—</span>;
+                              }
+                              const extraCount = taskLinks.length - 1;
+                              const allTitles = taskLinks
+                                .map(l => getLinkDisplayTitle(l.title, l.url))
+                                .join(', ');
+                              return (
+                                <Link
+                                  href={`/library/${primaryLink.id}`}
+                                  title={allTitles}
+                                  className="flex w-full min-w-0 max-w-full items-center gap-1.5 text-xs text-foreground underline-offset-4 hover:underline"
+                                >
+                                  <SourceTypeIcon
+                                    sourceType={primaryLink.sourceType}
+                                    className="h-3.5 w-3.5 shrink-0"
+                                  />
+                                  <span className="min-w-0 flex-1 truncate">
+                                    {getLinkDisplayTitle(primaryLink.title, primaryLink.url)}
+                                  </span>
+                                  {extraCount > 0 && (
+                                    <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                                      +{extraCount}
+                                    </span>
+                                  )}
+                                </Link>
+                              );
+                            })()}
                           </td>
                           <td
                             className={cn(
@@ -1034,7 +1283,8 @@ export function TasksBoard({
                               overdue ? 'font-medium text-destructive' : 'text-muted-foreground'
                             )}
                           >
-                            {task.dueDate ? format(new Date(task.dueDate), 'MMM d, yyyy') : '—'}
+                            {formatDateRange(task.startDate, task.dueDate, { includeYear: true }) ??
+                              '—'}
                           </td>
                           <td className="px-4 py-3 text-right">{renderTaskMenu(task)}</td>
                         </tr>
@@ -1046,7 +1296,7 @@ export function TasksBoard({
 
               {/* Mobile Compact List Cards */}
               <div className="space-y-2.5 md:hidden">
-                {filteredTasks.map(task => {
+                {visibleListTasks.map(task => {
                   const overdue =
                     task.dueDate &&
                     task.status !== 'done' &&
@@ -1055,14 +1305,14 @@ export function TasksBoard({
                   return (
                     <div
                       key={task.id}
-                      className="space-y-2.5 rounded-xl border border-border bg-card p-3.5"
+                      className="min-w-0 space-y-2.5 overflow-hidden rounded-xl border border-border bg-card p-3.5"
                     >
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-start justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => openEditTask(task)}
                           className={cn(
-                            'text-left text-sm font-medium text-foreground',
+                            'min-w-0 flex-1 wrap-break-word text-left text-sm font-medium leading-snug text-foreground',
                             task.status === 'done' && 'line-through text-muted-foreground'
                           )}
                         >
@@ -1071,64 +1321,131 @@ export function TasksBoard({
                         {renderTaskMenu(task)}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="outline" className="text-[11px]">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+                        <Badge
+                          variant={
+                            task.status === 'at_risk'
+                              ? 'destructive'
+                              : task.status === 'not_started'
+                                ? 'secondary'
+                                : 'outline'
+                          }
+                          className="shrink-0 text-[11px]"
+                        >
                           {taskStatusLabel(task.status)}
                         </Badge>
                         <Badge
                           variant={priorityBadgeVariant(task.priority)}
-                          className="capitalize text-[11px]"
+                          className="shrink-0 capitalize text-[11px]"
                         >
                           {task.priority}
                         </Badge>
-                        {(task.projectName || projects.length > 0) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedProjectId(resolveTaskProjectId(task.projectId))
-                            }
-                            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
-                          >
+                        {(() => {
+                          const taskProjects = getTaskProjects(task);
+                          const primaryProject = taskProjects[0];
+                          const extraProjectCount = Math.max(0, taskProjects.length - 1);
+                          if (!primaryProject && projects.length === 0) return null;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => selectSingleProjectFilter(primaryProject?.id)}
+                              title={
+                                taskProjects.length > 0
+                                  ? taskProjects.map(p => p.name).join(', ')
+                                  : DEFAULT_PROJECT_NAME
+                              }
+                              className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                            >
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: primaryProject?.color ?? '#64748B' }}
+                              />
+                              <span className="truncate">
+                                {primaryProject?.name ?? DEFAULT_PROJECT_NAME}
+                              </span>
+                              {extraProjectCount > 0 && (
+                                <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
+                                  +{extraProjectCount}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })()}
+                        {(() => {
+                          const label = formatDateRange(task.startDate, task.dueDate);
+                          if (!label) return null;
+                          return (
                             <span
-                              className="h-2 w-2 shrink-0 rounded-full"
-                              style={{ backgroundColor: task.projectColor ?? '#64748B' }}
-                            />
-                            <span className="truncate">
-                              {task.projectName ?? DEFAULT_PROJECT_NAME}
+                              className={cn(
+                                'inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums',
+                                overdue ? 'font-medium text-destructive' : 'text-muted-foreground'
+                              )}
+                            >
+                              <CalendarDays className="h-3 w-3" />
+                              {label}
                             </span>
-                          </button>
-                        )}
-                        {task.dueDate && (
-                          <span
-                            className={cn(
-                              'inline-flex items-center gap-1 text-[11px] tabular-nums',
-                              overdue ? 'font-medium text-destructive' : 'text-muted-foreground'
-                            )}
-                          >
-                            <CalendarDays className="h-3 w-3" />
-                            {format(new Date(task.dueDate), 'MMM d')}
-                          </span>
-                        )}
+                          );
+                        })()}
                       </div>
 
-                      {task.linkId && task.linkUrl && (
-                        <Link
-                          href={`/library/${task.linkId}`}
-                          className="inline-flex items-center gap-1.5 text-xs text-foreground underline-offset-4 hover:underline"
-                        >
-                          <SourceTypeIcon
-                            sourceType={task.linkSourceType}
-                            className="h-3.5 w-3.5"
-                          />
-                          <span className="truncate">
-                            {getLinkDisplayTitle(task.linkTitle, task.linkUrl)}
-                          </span>
-                        </Link>
-                      )}
+                      {(() => {
+                        const taskLinks = getTaskLinks(task);
+                        const primaryLink = taskLinks[0];
+                        if (!primaryLink) return null;
+                        const extraCount = taskLinks.length - 1;
+                        const allTitles = taskLinks
+                          .map(l => getLinkDisplayTitle(l.title, l.url))
+                          .join(', ');
+                        return (
+                          <div className="min-w-0 border-t border-border/60 pt-2.5">
+                            <Link
+                              href={`/library/${primaryLink.id}`}
+                              title={allTitles}
+                              className="flex w-full min-w-0 items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                            >
+                              <SourceTypeIcon
+                                sourceType={primaryLink.sourceType}
+                                className="h-3.5 w-3.5 shrink-0"
+                              />
+                              <span className="min-w-0 flex-1 truncate underline-offset-4 hover:underline">
+                                {getLinkDisplayTitle(primaryLink.title, primaryLink.url)}
+                              </span>
+                              {extraCount > 0 && (
+                                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                                  +{extraCount}
+                                </span>
+                              )}
+                            </Link>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}
               </div>
+
+              {overflowedStatuses.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground">
+                  <span className="tabular-nums">
+                    Showing {visibleListTasks.length} of {filteredTasks.length} tasks (up to{' '}
+                    {effectiveLimit} per status)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {overflowedStatuses.map(col => (
+                      <Link
+                        key={col.id}
+                        href={`/tasks/status/${col.id}`}
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 font-medium text-foreground transition-colors hover:bg-muted/60"
+                      >
+                        <span>
+                          {col.title} (+{col.hidden})
+                        </span>
+                        <ArrowRight className="h-3 w-3 shrink-0" />
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

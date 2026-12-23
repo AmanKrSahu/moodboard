@@ -110,4 +110,128 @@ describe('ProjectsPageView', () => {
     expect(screen.getByText('Ship hero section')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /all projects/i })).toBeInTheDocument();
   });
+
+  it('truncates long linked source titles without overlapping the status control', () => {
+    const longLinkTitle =
+      'Flynn Edwards on Instagram: "Comment FORGE and I will send you the link to start building today"';
+    const tasksWithLongLink: Task[] = [
+      {
+        ...tasks[0],
+        linkId: 'link-1',
+        linkTitle: longLinkTitle,
+        linkUrl: 'https://www.instagram.com/reel/abc/',
+        linkPlatform: 'instagram',
+        linkSourceType: 'video',
+        linkSourceId: 'src-ig',
+        linkSourceName: 'Instagram',
+      },
+    ];
+
+    render(<ProjectsPageView initialProjects={projects} initialTasks={tasksWithLongLink} />);
+    fireEvent.click(screen.getByRole('heading', { name: 'Portfolio Redesign' }));
+
+    const link = screen.getByRole('link', { name: longLinkTitle });
+    expect(link.className).toContain('max-w-full');
+    expect(link.className).toContain('min-w-0');
+    expect(link.className).toContain('overflow-hidden');
+    expect(link.querySelector('svg')?.getAttribute('class')).toContain('shrink-0');
+    expect(link.querySelector('span')?.className).toContain('truncate');
+    expect(link.parentElement?.className).toContain('overflow-hidden');
+  });
+
+  it('displays start and target date ranges on projects and tasks', () => {
+    const datedProjects: Project[] = [
+      {
+        ...projects[0],
+        startDate: '2026-12-10T12:00:00.000Z',
+        dueDate: '2026-12-28T12:00:00.000Z',
+      },
+    ];
+    const datedTasks: Task[] = [
+      {
+        ...tasks[0],
+        startDate: '2026-12-12T12:00:00.000Z',
+        dueDate: '2026-12-20T12:00:00.000Z',
+      },
+    ];
+
+    render(<ProjectsPageView initialProjects={datedProjects} initialTasks={datedTasks} />);
+    expect(screen.getByText('Dec 10 – Dec 28')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('heading', { name: 'Portfolio Redesign' }));
+    expect(screen.getByText('Dec 10 – Dec 28, 2026')).toBeInTheDocument();
+    expect(screen.getByText('Dec 12 – Dec 20')).toBeInTheDocument();
+  });
+
+  it('automatically sorts projects by earliest target date and project tasks by priority then due date', () => {
+    const unsortedProjects: Project[] = [
+      { ...projects[1] },
+      { ...projects[0], id: 'p-nodue', name: 'Undated Project', dueDate: null },
+      { ...projects[0], id: 'p-late', name: 'Late Project', dueDate: '2027-06-01T12:00:00.000Z' },
+      { ...projects[0], id: 'p-early', name: 'Early Project', dueDate: '2027-01-15T12:00:00.000Z' },
+    ];
+
+    const unsortedTasks: Task[] = [
+      {
+        ...tasks[0],
+        id: 'tk-1',
+        projectId: 'p-early',
+        projectName: 'Early Project',
+        title: 'Low Task',
+        priority: 'low',
+        dueDate: '2027-01-01T12:00:00.000Z',
+      },
+      {
+        ...tasks[0],
+        id: 'tk-2',
+        projectId: 'p-early',
+        projectName: 'Early Project',
+        title: 'High No Due',
+        priority: 'high',
+        dueDate: null,
+      },
+      {
+        ...tasks[0],
+        id: 'tk-3',
+        projectId: 'p-early',
+        projectName: 'Early Project',
+        title: 'High Soon',
+        priority: 'high',
+        dueDate: '2027-01-10T12:00:00.000Z',
+      },
+      {
+        ...tasks[0],
+        id: 'tk-4',
+        projectId: 'p-early',
+        projectName: 'Early Project',
+        title: 'Medium Task',
+        priority: 'medium',
+        dueDate: '2027-01-05T12:00:00.000Z',
+      },
+    ];
+
+    render(<ProjectsPageView initialProjects={unsortedProjects} initialTasks={unsortedTasks} />);
+
+    const projectHeadings = screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent);
+    expect(projectHeadings).toEqual([
+      'Early Project',
+      'Late Project',
+      'Undated Project',
+      'Miscellaneous',
+    ]);
+
+    fireEvent.click(screen.getByRole('heading', { name: 'Early Project' }));
+    const taskOrder = ['High Soon', 'High No Due', 'Medium Task', 'Low Task'].map(title =>
+      screen.getByRole('button', { name: title })
+    );
+    expect(
+      taskOrder[0].compareDocumentPosition(taskOrder[1]) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      taskOrder[1].compareDocumentPosition(taskOrder[2]) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      taskOrder[2].compareDocumentPosition(taskOrder[3]) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
 });

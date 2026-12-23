@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { toast } from '@/components/ui/toast';
 import { useTaskMutations } from '@/hooks/api/use-vault';
+import { isAutoTaskStatus } from '@/lib/utils/status';
 import type { Task, TaskPriority, TaskStatus } from '@/types';
 import { Button } from '@/components/ui/button';
 import {
@@ -15,7 +16,9 @@ import {
 } from '@/components/ui/dialog';
 
 export function taskStatusLabel(status: TaskStatus): string {
+  if (status === 'not_started') return 'Not Started';
   if (status === 'in_progress') return 'In Progress';
+  if (status === 'at_risk') return 'At Risk';
   if (status === 'done') return 'Done';
   return 'Todo';
 }
@@ -43,6 +46,10 @@ export function useOptimisticTaskList(serverTasks: Task[]) {
 
   const handleStatusChange = async (task: Task, nextStatus: TaskStatus) => {
     if (task.status === nextStatus) return;
+    if (isAutoTaskStatus(nextStatus)) {
+      toast.info('At Risk and Not Started are managed automatically based on start and due dates.');
+      return;
+    }
 
     const nowIso = new Date().toISOString();
     setOverrides(prev => ({
