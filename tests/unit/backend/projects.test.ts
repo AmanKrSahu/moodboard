@@ -94,7 +94,7 @@ describe('Projects and default Miscellaneous assignment', () => {
     expect(mockProjectDelete).toHaveBeenCalledWith({ where: { id: 'proj-custom' } });
   });
 
-  it('creates a custom project when name is unique', async () => {
+  it('creates a custom project when name is unique and startDate is provided', async () => {
     mockProjectFindFirst.mockResolvedValue(null);
     mockProjectCreate.mockResolvedValue({ id: 'proj-new' });
 
@@ -104,10 +104,25 @@ describe('Projects and default Miscellaneous assignment', () => {
       icon: 'Cpu',
       color: '#6366F1',
       status: 'active',
+      startDate: '2026-12-01T12:00:00.000Z',
     });
 
     expect(res).toEqual({ success: true, data: { id: 'proj-new' } });
     expect(mockProjectCreate).toHaveBeenCalled();
+  });
+
+  it('requires startDate when creating a non-default project', async () => {
+    mockProjectFindFirst.mockResolvedValue(null);
+
+    const res = await createProjectAction({
+      name: 'No Start Date',
+      color: '#6366F1',
+      status: 'active',
+    });
+
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/start date is required/i);
+    expect(mockProjectCreate).not.toHaveBeenCalled();
   });
 
   it('assigns unassigned tasks to the Miscellaneous project by default', async () => {

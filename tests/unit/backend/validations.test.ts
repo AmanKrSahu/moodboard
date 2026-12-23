@@ -56,10 +56,27 @@ describe('Zod Validation Schemas', () => {
       createLinkSchema.safeParse({
         url: SAMPLE_SOURCE_URLS.igCanonical,
         sourceType: 'video',
+        sourceId: TEST_IDS.sourceId,
         collectionId: TEST_IDS.collectionId,
         tags: ['ai', 'agents'],
       }).success
     ).toBe(true);
+
+    expect(
+      createLinkSchema.safeParse({
+        url: SAMPLE_SOURCE_URLS.igCanonical,
+        sourceType: 'video',
+        collectionId: TEST_IDS.collectionId,
+      }).success
+    ).toBe(false);
+
+    expect(
+      createLinkSchema.safeParse({
+        url: SAMPLE_SOURCE_URLS.igCanonical,
+        sourceId: TEST_IDS.sourceId,
+        collectionId: TEST_IDS.collectionId,
+      }).success
+    ).toBe(false);
 
     expect(
       createLinkSchema.safeParse({
@@ -92,10 +109,38 @@ describe('Zod Validation Schemas', () => {
         title: 'Build prototype',
         projectId: TEST_IDS.collectionId,
         linkId: TEST_IDS.linkId,
+        linkIds: [TEST_IDS.linkId, TEST_IDS.collectionId],
         status: 'todo',
         priority: 'high',
+        startDate: '2026-12-20T12:00:00.000Z',
+        dueDate: '2026-12-25T12:00:00.000Z',
       }).success
     ).toBe(true);
+
+    expect(
+      createTaskSchema.safeParse({
+        title: 'Reversed task dates',
+        startDate: '2026-12-25T12:00:00.000Z',
+        dueDate: '2026-12-20T12:00:00.000Z',
+      }).success
+    ).toBe(false);
+
+    expect(
+      projectSchema.safeParse({
+        name: 'Launch Plan',
+        color: '#6366F1',
+        status: 'active',
+        startDate: '2026-12-25T12:00:00.000Z',
+        dueDate: '2026-12-20T12:00:00.000Z',
+      }).success
+    ).toBe(false);
+
+    expect(
+      createTaskSchema.safeParse({
+        title: 'Invalid linkIds',
+        linkIds: ['not-a-uuid'],
+      }).success
+    ).toBe(false);
 
     expect(
       createTaskSchema.safeParse({

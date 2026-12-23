@@ -5,6 +5,7 @@ import { getPrisma, getPrismaErrorCode } from '@/lib/db/prisma';
 import { ensureMiscellaneousProject } from '@/lib/db/projects';
 import { requireActionUser } from '@/lib/auth/session';
 import { projectSchema, projectStatusSchema, type ProjectInput } from '@/lib/validations/project';
+import { isAutoProjectStatus, validateProjectStatusChange } from '@/lib/utils/status';
 import { DEFAULT_PROJECT_NAME } from '@/constants/projects.constant';
 import type { ActionResult } from '@/lib/actions/auth';
 import type { ProjectStatus } from '@/types';
@@ -32,7 +33,7 @@ export async function createProjectAction(
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
-    const { name, description, icon, color, status, dueDate } = parsed.data;
+    const { name, description, icon, color, status, startDate, dueDate } = parsed.data;
 
     const duplicate = await prisma.project.findFirst({
       where: {
@@ -49,7 +50,24 @@ export async function createProjectAction(
       };
     }
 
+    const parsedStartDate = startDate && startDate.trim() !== '' ? new Date(startDate) : null;
     const parsedDueDate = dueDate && dueDate.trim() !== '' ? new Date(dueDate) : null;
+
+    const isDefaultName = name.trim().toLowerCase() === DEFAULT_PROJECT_NAME.toLowerCase();
+    if (!parsedStartDate && !isDefaultName) {
+      return { success: false, error: 'Start date is required.' };
+    }
+
+    const statusCheck = validateProjectStatusChange({
+      requestedStatus: status,
+      existingStatus: null,
+      startDate: parsedStartDate,
+      dueDate: parsedDueDate,
+      isDefault: isDefaultName,
+    });
+    if (!statusCheck.ok) {
+      return { success: false, error: statusCheck.error };
+    }
 
     const created = await prisma.project.create({
       data: {
@@ -58,7 +76,8 @@ export async function createProjectAction(
         description: description || null,
         icon: icon || 'FolderBookmark',
         color,
-        status,
+        status: statusCheck.status,
+        startDate: parsedStartDate,
         dueDate: parsedDueDate,
       },
       select: { id: true },
@@ -94,12 +113,12 @@ export async function updateProjectAction(id: string, input: ProjectInput): Prom
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
-    const { name, description, icon, color, status, dueDate } = parsed.data;
+    const { name, description, icon, color, status, startDate, dueDate } = parsed.data;
 
     const [existing, duplicate] = await Promise.all([
       prisma.project.findFirst({
         where: { id, userId: user.id },
-        select: { id: true, isDefault: true, name: true },
+        select: { id: true, isDefault: true, name: true, status: true },
       }),
       prisma.project.findFirst({
         where: {
@@ -125,7 +144,23 @@ export async function updateProjectAction(id: string, input: ProjectInput): Prom
       };
     }
 
+    const parsedStartDate = startDate && startDate.trim() !== '' ? new Date(startDate) : null;
     const parsedDueDate = dueDate && dueDate.trim() !== '' ? new Date(dueDate) : null;
+
+    if (!isBuiltIn && !parsedStartDate) {
+      return { success: false, error: 'Start date is required.' };
+    }
+
+    const statusCheck = validateProjectStatusChange({
+      requestedStatus: status,
+      existingStatus: existing.status as ProjectStatus,
+      startDate: parsedStartDate,
+      dueDate: parsedDueDate,
+      isDefault: isBuiltIn,
+    });
+    if (!statusCheck.ok) {
+      return { success: false, error: statusCheck.error };
+    }
 
     await prisma.project.update({
       where: { id },
@@ -134,7 +169,8 @@ export async function updateProjectAction(id: string, input: ProjectInput): Prom
         description: description || null,
         icon: icon || (isBuiltIn ? 'Inbox' : 'FolderBookmark'),
         color,
-        status,
+        status: statusCheck.status,
+        startDate: parsedStartDate,
         dueDate: parsedDueDate,
       },
     });
@@ -166,13 +202,48 @@ export async function updateProjectStatusAction(
     return { success: false, error: 'Invalid project status.' };
   }
 
+  if (isAutoProjectStatus(parsed.data)) {
+    return {
+      success: false,
+      error: 'At Risk and Not Started are managed automatically based on start and target dates.',
+    };
+  }
+
   try {
     const user = await requireActionUser();
     const prisma = getPrisma();
 
+    const existing = await prisma.project.findFirst({
+      where: { id, userId: user.id },
+      select: {
+        id: true,
+        name: true,
+        isDefault: true,
+        status: true,
+        startDate: true,
+        dueDate: true,
+      },
+    });
+    if (!existing) {
+      return { success: false, error: 'Project not found.' };
+    }
+
+    const isBuiltIn =
+      existing.isDefault || existing.name.toLowerCase() === DEFAULT_PROJECT_NAME.toLowerCase();
+    const statusCheck = validateProjectStatusChange({
+      requestedStatus: parsed.data,
+      existingStatus: existing.status as ProjectStatus,
+      startDate: existing.startDate,
+      dueDate: existing.dueDate,
+      isDefault: isBuiltIn,
+    });
+    if (!statusCheck.ok) {
+      return { success: false, error: statusCheck.error };
+    }
+
     const updated = await prisma.project.updateMany({
       where: { id, userId: user.id },
-      data: { status: parsed.data },
+      data: { status: statusCheck.status },
     });
     if (updated.count === 0) {
       return { success: false, error: 'Project not found.' };

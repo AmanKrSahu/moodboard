@@ -1,6 +1,6 @@
-export type TaskStatus = 'todo' | 'in_progress' | 'done';
+export type TaskStatus = 'not_started' | 'todo' | 'in_progress' | 'at_risk' | 'done';
 export type TaskPriority = 'low' | 'medium' | 'high';
-export type ProjectStatus = 'active' | 'on_hold' | 'completed';
+export type ProjectStatus = 'not_started' | 'active' | 'on_hold' | 'at_risk' | 'completed';
 export type SourceType = 'video' | 'post' | 'reading';
 export type SourcePlatform =
   'instagram' | 'youtube' | 'tiktok' | 'x' | 'linkedin' | 'threads' | 'medium' | 'substack' | 'web';
@@ -62,13 +62,16 @@ export interface TaskSummary {
   title: string;
   status: TaskStatus;
   priority: TaskPriority;
+  startDate?: string | null;
   dueDate: string | null;
 }
 
 export interface ProjectTaskCounts {
   total: number;
+  not_started?: number;
   todo: number;
   in_progress: number;
+  at_risk?: number;
   done: number;
   overdue: number;
 }
@@ -82,6 +85,7 @@ export interface Project {
   color: string;
   status: ProjectStatus;
   isDefault: boolean;
+  startDate?: string | null;
   dueDate: string | null;
   createdAt: string;
   updatedAt: string;
@@ -115,6 +119,28 @@ export interface SavedLink {
   updatedAt: string;
 }
 
+export interface TaskProjectSummary {
+  id: string;
+  name: string;
+  color: string;
+  icon: string | null;
+  isDefault: boolean;
+}
+
+export interface TaskLinkSummary {
+  id: string;
+  title: string | null;
+  url: string;
+  platform: SourcePlatform;
+  sourceType: SourceType;
+  sourceId: string | null;
+  sourceName: string | null;
+  collectionId: string;
+  collectionName: string;
+  collectionColor: string;
+  collections?: CollectionSummary[];
+}
+
 export interface Task {
   id: string;
   userId: string;
@@ -123,6 +149,7 @@ export interface Task {
   projectColor?: string | null;
   projectIcon?: string | null;
   projectIsDefault?: boolean;
+  projects?: TaskProjectSummary[];
   linkId: string | null;
   linkTitle: string | null;
   linkUrl: string | null;
@@ -130,6 +157,7 @@ export interface Task {
   linkSourceType: SourceType | null;
   linkSourceId: string | null;
   linkSourceName: string | null;
+  links?: TaskLinkSummary[];
   collectionId: string | null;
   collectionName: string | null;
   collectionColor: string | null;
@@ -138,6 +166,7 @@ export interface Task {
   description: string | null;
   status: TaskStatus;
   priority: TaskPriority;
+  startDate?: string | null;
   dueDate: string | null;
   completedAt: string | null;
   createdAt: string;

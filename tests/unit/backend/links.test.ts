@@ -158,6 +158,7 @@ describe('Link server actions (DB-optimized)', () => {
 
   it('returns duplicate metadata and existing link id on duplicate URL during create', async () => {
     mockCollectionFindMany.mockResolvedValue([{ id: TEST_IDS.collectionId }]);
+    mockSourceFindFirst.mockResolvedValue({ id: TEST_IDS.sourceId });
     mockSavedLinkCreate.mockRejectedValue(new Error('Unique violation'));
     mockSavedLinkFindFirst.mockResolvedValue({ id: TEST_IDS.linkId });
     mockGetPrismaErrorCode.mockReturnValue('P2002');
@@ -165,6 +166,7 @@ describe('Link server actions (DB-optimized)', () => {
     const res = await createLinkAction({
       url: SAMPLE_SOURCE_URLS.igCanonical,
       collectionId: TEST_IDS.collectionId,
+      sourceId: TEST_IDS.sourceId,
       sourceType: 'video',
       tags: [],
       isFavorite: false,
@@ -184,6 +186,7 @@ describe('Link server actions (DB-optimized)', () => {
     const missingCol = await createLinkAction({
       url: SAMPLE_SOURCE_URLS.igCanonical,
       collectionId: TEST_IDS.collectionId,
+      sourceId: TEST_IDS.sourceId,
       sourceType: 'video',
       tags: [],
       isFavorite: false,
