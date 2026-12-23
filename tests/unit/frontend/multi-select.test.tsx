@@ -85,4 +85,66 @@ describe('MultiSelect component', () => {
     expect(screen.getByRole('option', { name: 'Travel' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Finance' })).not.toBeInTheDocument();
   });
+
+  it('closes on outside click and Escape key without dismissing parent containers', () => {
+    const parentKeyDown = vi.fn();
+    const options = [
+      { value: 'a', label: 'Alpha' },
+      { value: 'b', label: 'Beta' },
+    ];
+
+    render(
+      <div onKeyDown={parentKeyDown}>
+        <button type="button">Outside target</button>
+        <MultiSelect options={options} value={[]} onChange={vi.fn()} placeholder="Pick items" />
+      </div>
+    );
+
+    const trigger = screen.getByRole('combobox', { name: 'Pick items' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+
+    // Clicking inside keeps it open
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'Alpha' }));
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+
+    // Clicking outside closes it
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside target' }));
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    // Reopen and close via Escape without bubbling to parent
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(parentKeyDown).not.toHaveBeenCalled();
+
+    // Reopen and close via mousedown outside
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Outside target' }));
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
+
+  it('renders menu as a fixed floating portal overlay without expanding parent layout', () => {
+    const options = [
+      { value: 'high', label: 'High' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'low', label: 'Low' },
+    ];
+
+    render(
+      <div data-testid="wrapper">
+        <MultiSelect options={options} value={[]} onChange={vi.fn()} placeholder="All priorities" />
+      </div>
+    );
+
+    const wrapper = screen.getByTestId('wrapper');
+    fireEvent.click(screen.getByRole('combobox', { name: 'All priorities' }));
+
+    const menu = document.body.querySelector('[data-multi-select-menu="true"]');
+    expect(menu).toBeInTheDocument();
+    expect(menu?.className).toContain('fixed');
+    expect(wrapper.contains(menu)).toBe(false);
+  });
 });
