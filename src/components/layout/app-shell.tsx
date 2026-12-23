@@ -7,6 +7,7 @@ import { AlignJustify, Heart, PanelLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { MOBILE_BOTTOM_NAV, SIDEBAR_NAV_GROUPS } from '@/constants/navigation.constant';
 import { useVaultActions } from '@/components/vault/vault-action-context';
+import { useUIStore } from '@/stores/ui-store';
 import { ThemeToggle } from '@/components/layout/theme-toggle';
 import { SidebarUser } from '@/components/layout/sidebar-user';
 import {
@@ -245,19 +246,25 @@ function ActiveNavbarFavoritesButton() {
 
 export function AppShell({ user, children }: { user?: User | null; children: React.ReactNode }) {
   const { collections, projects } = useVaultActions();
-  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
+  const mobileMenuOpen = useUIStore(s => s.mobileMenuOpen);
+  const setMobileMenuOpen = useUIStore(s => s.setMobileMenuOpen);
+  const sidebarCollapsed = useUIStore(s => s.sidebarCollapsed);
+  const toggleSidebarCollapsed = useUIStore(s => s.toggleSidebarCollapsed);
+
+  React.useEffect(() => {
+    void useUIStore.persist.rehydrate();
+  }, []);
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
         event.preventDefault();
-        setSidebarCollapsed(prev => !prev);
+        toggleSidebarCollapsed();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [toggleSidebarCollapsed]);
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground lg:h-auto lg:min-h-dvh lg:flex-row lg:overflow-visible">
@@ -286,7 +293,7 @@ export function AppShell({ user, children }: { user?: User | null; children: Rea
             type="button"
             variant="ghost"
             size="icon-sm"
-            onClick={() => setSidebarCollapsed(prev => !prev)}
+            onClick={toggleSidebarCollapsed}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={sidebarCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Minimize sidebar (Ctrl+B)'}
             className="text-muted-foreground hover:text-foreground cursor-ew-resize"

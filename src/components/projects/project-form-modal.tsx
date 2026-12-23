@@ -8,6 +8,7 @@ import { Check, FolderBookmark, Loader2, Pipette, Search, X } from 'lucide-react
 import { toast } from '@/components/ui/toast';
 import { projectSchema, type ProjectInput } from '@/lib/validations/project';
 import { PROJECT_STATUSES } from '@/constants/projects.constant';
+import { isAutoProjectStatus, isFutureStartDate, isPastDueDate } from '@/lib/utils/status';
 import { useProjectMutations } from '@/hooks/api/use-vault';
 import type { Project, ProjectStatus } from '@/types';
 import { cn } from '@/lib/utils';
@@ -75,6 +76,9 @@ function ProjectFormModalInner({
   const [iconPickerOpen, setIconPickerOpen] = React.useState(false);
   const [iconQuery, setIconQuery] = React.useState('');
   const [iconLimit, setIconLimit] = React.useState(INITIAL_VISIBLE_ICONS);
+  const [startDate, setStartDate] = React.useState<Date | undefined>(() =>
+    parseDateValue(editingProject?.startDate)
+  );
   const [dueDate, setDueDate] = React.useState<Date | undefined>(() =>
     parseDateValue(editingProject?.dueDate)
   );
@@ -89,6 +93,7 @@ function ProjectFormModalInner({
       ),
       color: editingProject?.color ?? '#6366F1',
       status: editingProject?.status ?? 'active',
+      startDate: editingProject?.startDate ?? '',
       dueDate: editingProject?.dueDate ?? '',
     },
   });
@@ -120,12 +125,50 @@ function ProjectFormModalInner({
   }, [matchingIcons, iconLimit, selectedIcon]);
 
   const onSubmit = async (values: ProjectInput) => {
+    if (!isBuiltIn && !startDate) {
+      toast.error('Start date is required.');
+      return;
+    }
+
+    if (startDate && dueDate && dueDate.getTime() < startDate.getTime()) {
+      toast.error('Target date cannot be before start date.');
+      return;
+    }
+
+    if (
+      !isBuiltIn &&
+      editingProject?.status === 'at_risk' &&
+      values.status !== 'at_risk' &&
+      values.status !== 'completed' &&
+      isPastDueDate(dueDate)
+    ) {
+      toast.error('Extend or clear the target date before changing status from At Risk.');
+      return;
+    }
+
+    if (
+      !isBuiltIn &&
+      editingProject?.status === 'not_started' &&
+      values.status !== 'not_started' &&
+      values.status !== 'completed' &&
+      isFutureStartDate(startDate)
+    ) {
+      toast.error(
+        'Move the start date to today or earlier before changing status from Not Started.'
+      );
+      return;
+    }
+
     try {
+      const resolvedStartDate = startDate
+        ? `${format(startDate, 'yyyy-MM-dd')}T12:00:00.000Z`
+        : null;
       const resolvedDueDate = dueDate ? `${format(dueDate, 'yyyy-MM-dd')}T12:00:00.000Z` : null;
       const payload: ProjectInput = {
         ...values,
         name: isBuiltIn && editingProject ? editingProject.name : values.name,
         icon: normalizeLucideIconName(values.icon),
+        startDate: resolvedStartDate,
         dueDate: resolvedDueDate,
       };
 
@@ -285,24 +328,45 @@ function ProjectFormModalInner({
           )}
         </div>
 
+        <div className="space-y-1.5">
+          <Label htmlFor="project-status" required>
+            Status
+          </Label>
+          <Select
+            value={selectedStatus}
+            onValueChange={v => form.setValue('status', v as ProjectStatus)}
+          >
+            <SelectTrigger id="project-status">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {PROJECT_STATUSES.map(item => (
+                <SelectItem key={item.id} value={item.id} disabled={isAutoProjectStatus(item.id)}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {isEditing && editingProject && isAutoProjectStatus(editingProject.status) && (
+            <p className="text-[11px] text-muted-foreground">
+              {editingProject.status === 'at_risk'
+                ? 'Extend or clear target date to recover from At Risk.'
+                : 'Move start date to today or earlier to activate.'}
+            </p>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor="project-status">Status</Label>
-            <Select
-              value={selectedStatus}
-              onValueChange={v => form.setValue('status', v as ProjectStatus)}
-            >
-              <SelectTrigger id="project-status">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PROJECT_STATUSES.map(item => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label htmlFor="project-start-date" required={!isBuiltIn}>
+              Start date
+            </Label>
+            <DatePicker
+              id="project-start-date"
+              value={startDate}
+              onChange={setStartDate}
+              placeholder="Pick a date"
+            />
           </div>
 
           <div className="space-y-1.5">

@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useApiQuery } from '@/hooks/api/use-api';
 import { VAULT_QUERY_KEYS } from '@/hooks/api/use-vault';
+import { useVaultModalStore } from '@/stores/vault-modal-store';
 import type {
   Collection,
   CollectionSummary,
@@ -27,7 +28,9 @@ export interface LinkSummaryOption {
   title: string | null;
   url: string;
   collectionName: string;
+  collectionColor?: string | null;
   collections?: CollectionSummary[];
+  sourceColor?: string | null;
   platform: SourcePlatform;
   sourceType: SourceType;
 }
@@ -73,6 +76,109 @@ export function useVaultActions(): VaultActionsContextValue {
   return ctx;
 }
 
+function VaultModals({
+  collections,
+  projects,
+  sources,
+  links,
+}: {
+  collections: Collection[];
+  projects: Project[];
+  sources: Source[];
+  links: LinkSummaryOption[];
+}) {
+  const linkModalOpen = useVaultModalStore(s => s.linkModalOpen);
+  const setLinkModalOpen = useVaultModalStore(s => s.setLinkModalOpen);
+  const linkQuickMode = useVaultModalStore(s => s.linkQuickMode);
+  const editingLink = useVaultModalStore(s => s.editingLink);
+  const defaultCollectionId = useVaultModalStore(s => s.defaultCollectionId);
+  const linkOnSuccess = useVaultModalStore(s => s.linkOnSuccess);
+  const openExistingLink = useVaultModalStore(s => s.openExistingLink);
+
+  const notesModalOpen = useVaultModalStore(s => s.notesModalOpen);
+  const setNotesModalOpen = useVaultModalStore(s => s.setNotesModalOpen);
+  const notesLink = useVaultModalStore(s => s.notesLink);
+
+  const videoModalOpen = useVaultModalStore(s => s.videoModalOpen);
+  const setVideoModalOpen = useVaultModalStore(s => s.setVideoModalOpen);
+  const playingLink = useVaultModalStore(s => s.playingLink);
+
+  const collectionModalOpen = useVaultModalStore(s => s.collectionModalOpen);
+  const setCollectionModalOpen = useVaultModalStore(s => s.setCollectionModalOpen);
+  const editingCollection = useVaultModalStore(s => s.editingCollection);
+  const collectionOnSuccess = useVaultModalStore(s => s.collectionOnSuccess);
+
+  const projectModalOpen = useVaultModalStore(s => s.projectModalOpen);
+  const setProjectModalOpen = useVaultModalStore(s => s.setProjectModalOpen);
+  const editingProject = useVaultModalStore(s => s.editingProject);
+  const projectOnSuccess = useVaultModalStore(s => s.projectOnSuccess);
+
+  const sourceModalOpen = useVaultModalStore(s => s.sourceModalOpen);
+  const setSourceModalOpen = useVaultModalStore(s => s.setSourceModalOpen);
+  const editingSource = useVaultModalStore(s => s.editingSource);
+  const sourceOnSuccess = useVaultModalStore(s => s.sourceOnSuccess);
+
+  const taskModalOpen = useVaultModalStore(s => s.taskModalOpen);
+  const setTaskModalOpen = useVaultModalStore(s => s.setTaskModalOpen);
+  const editingTask = useVaultModalStore(s => s.editingTask);
+  const defaultTaskLinkId = useVaultModalStore(s => s.defaultTaskLinkId);
+  const defaultTaskProjectId = useVaultModalStore(s => s.defaultTaskProjectId);
+  const defaultTaskStatus = useVaultModalStore(s => s.defaultTaskStatus);
+
+  return (
+    <>
+      <LinkFormModal
+        open={linkModalOpen}
+        onOpenChange={setLinkModalOpen}
+        collections={collections}
+        sources={sources}
+        editingLink={editingLink}
+        defaultCollectionId={defaultCollectionId}
+        quickMode={linkQuickMode}
+        existingLinks={links as SavedLink[]}
+        onOpenExistingLink={openExistingLink}
+        onSuccess={linkOnSuccess}
+      />
+
+      <NotesModal open={notesModalOpen} onOpenChange={setNotesModalOpen} link={notesLink} />
+
+      <VideoPlayerModal open={videoModalOpen} onOpenChange={setVideoModalOpen} link={playingLink} />
+
+      <CollectionFormModal
+        open={collectionModalOpen}
+        onOpenChange={setCollectionModalOpen}
+        editingCollection={editingCollection}
+        onSuccess={collectionOnSuccess}
+      />
+
+      <ProjectFormModal
+        open={projectModalOpen}
+        onOpenChange={setProjectModalOpen}
+        editingProject={editingProject}
+        onSuccess={projectOnSuccess}
+      />
+
+      <SourceFormModal
+        open={sourceModalOpen}
+        onOpenChange={setSourceModalOpen}
+        editingSource={editingSource}
+        onSuccess={sourceOnSuccess}
+      />
+
+      <TaskFormModal
+        open={taskModalOpen}
+        onOpenChange={setTaskModalOpen}
+        links={links}
+        projects={projects}
+        editingTask={editingTask}
+        defaultLinkId={defaultTaskLinkId}
+        defaultProjectId={defaultTaskProjectId}
+        defaultStatus={defaultTaskStatus}
+      />
+    </>
+  );
+}
+
 export function VaultActionsProvider({
   collections: initialCollections,
   projects: initialProjects,
@@ -111,205 +217,36 @@ export function VaultActionsProvider({
     [linksRes?.data, initialLinks]
   );
 
-  const [linkModalOpen, setLinkModalOpen] = React.useState(false);
-  const [linkQuickMode, setLinkQuickMode] = React.useState(true);
-  const [editingLink, setEditingLink] = React.useState<SavedLink | null>(null);
-  const [defaultCollectionId, setDefaultCollectionId] = React.useState<string | undefined>(
-    undefined
-  );
-  const [linkCreatedCb, setLinkCreatedCb] = React.useState<{ fn?: (id?: string) => void }>({});
-
-  const [notesModalOpen, setNotesModalOpen] = React.useState(false);
-  const [notesLink, setNotesLink] = React.useState<SavedLink | null>(null);
-
-  const [videoModalOpen, setVideoModalOpen] = React.useState(false);
-  const [playingLink, setPlayingLink] = React.useState<SavedLink | null>(null);
-
-  const [collectionModalOpen, setCollectionModalOpen] = React.useState(false);
-  const [editingCollection, setEditingCollection] = React.useState<Collection | null>(null);
-  const [collectionCreatedCb, setCollectionCreatedCb] = React.useState<{
-    fn?: (id?: string) => void;
-  }>({});
-
-  const [projectModalOpen, setProjectModalOpen] = React.useState(false);
-  const [editingProject, setEditingProject] = React.useState<Project | null>(null);
-  const [projectCreatedCb, setProjectCreatedCb] = React.useState<{
-    fn?: (id?: string) => void;
-  }>({});
-
-  const [sourceModalOpen, setSourceModalOpen] = React.useState(false);
-  const [editingSource, setEditingSource] = React.useState<Source | null>(null);
-  const [sourceCreatedCb, setSourceCreatedCb] = React.useState<{
-    fn?: (id?: string) => void;
-  }>({});
-
-  const [taskModalOpen, setTaskModalOpen] = React.useState(false);
-  const [editingTask, setEditingTask] = React.useState<Task | null>(null);
-  const [defaultTaskLinkId, setDefaultTaskLinkId] = React.useState<string | null>(null);
-  const [defaultTaskProjectId, setDefaultTaskProjectId] = React.useState<string | null>(null);
-  const [defaultTaskStatus, setDefaultTaskStatus] = React.useState<TaskStatus>('todo');
-
-  const value = React.useMemo<VaultActionsContextValue>(
-    () => ({
+  const value = React.useMemo<VaultActionsContextValue>(() => {
+    const store = useVaultModalStore.getState();
+    return {
       collections,
       projects,
       sources,
-      openQuickCapture: colId => {
-        setEditingLink(null);
-        setLinkQuickMode(true);
-        setDefaultCollectionId(colId);
-        setLinkCreatedCb({});
-        setLinkModalOpen(true);
-      },
-      openQuickCaptureAndSelect: onCreated => {
-        setEditingLink(null);
-        setLinkQuickMode(true);
-        setDefaultCollectionId(undefined);
-        setLinkCreatedCb({ fn: onCreated });
-        setLinkModalOpen(true);
-      },
-      openAddLink: colId => {
-        setEditingLink(null);
-        setLinkQuickMode(false);
-        setDefaultCollectionId(colId);
-        setLinkCreatedCb({});
-        setLinkModalOpen(true);
-      },
-      openEditLink: link => {
-        setEditingLink(link);
-        setLinkQuickMode(false);
-        setDefaultCollectionId(link.collectionId);
-        setLinkCreatedCb({});
-        setLinkModalOpen(true);
-      },
-      openEditNotes: link => {
-        setNotesLink(link);
-        setNotesModalOpen(true);
-      },
-      openPlayVideo: link => {
-        setPlayingLink(link);
-        setVideoModalOpen(true);
-      },
-      openCreateCollection: () => {
-        setEditingCollection(null);
-        setCollectionCreatedCb({});
-        setCollectionModalOpen(true);
-      },
-      openCreateCollectionAndSelect: onCreated => {
-        setEditingCollection(null);
-        setCollectionCreatedCb({ fn: onCreated });
-        setCollectionModalOpen(true);
-      },
-      openEditCollection: collection => {
-        setEditingCollection(collection);
-        setCollectionCreatedCb({});
-        setCollectionModalOpen(true);
-      },
-      openCreateProject: () => {
-        setEditingProject(null);
-        setProjectCreatedCb({});
-        setProjectModalOpen(true);
-      },
-      openCreateProjectAndSelect: onCreated => {
-        setEditingProject(null);
-        setProjectCreatedCb({ fn: onCreated });
-        setProjectModalOpen(true);
-      },
-      openEditProject: project => {
-        setEditingProject(project);
-        setProjectCreatedCb({});
-        setProjectModalOpen(true);
-      },
-      openCreateSource: () => {
-        setEditingSource(null);
-        setSourceCreatedCb({});
-        setSourceModalOpen(true);
-      },
-      openCreateSourceAndSelect: onCreated => {
-        setEditingSource(null);
-        setSourceCreatedCb({ fn: onCreated });
-        setSourceModalOpen(true);
-      },
-      openEditSource: source => {
-        setEditingSource(source);
-        setSourceCreatedCb({});
-        setSourceModalOpen(true);
-      },
-      openCreateTask: opts => {
-        setEditingTask(null);
-        setDefaultTaskLinkId(opts?.defaultLinkId ?? null);
-        setDefaultTaskProjectId(opts?.defaultProjectId ?? null);
-        setDefaultTaskStatus(opts?.defaultStatus ?? 'todo');
-        setTaskModalOpen(true);
-      },
-      openEditTask: task => {
-        setEditingTask(task);
-        setDefaultTaskLinkId(task.linkId);
-        setDefaultTaskProjectId(task.projectId ?? null);
-        setDefaultTaskStatus(task.status);
-        setTaskModalOpen(true);
-      },
-    }),
-    [collections, projects, sources]
-  );
+      openQuickCapture: store.openQuickCapture,
+      openQuickCaptureAndSelect: store.openQuickCaptureAndSelect,
+      openAddLink: store.openAddLink,
+      openEditLink: store.openEditLink,
+      openEditNotes: store.openEditNotes,
+      openPlayVideo: store.openPlayVideo,
+      openCreateCollection: store.openCreateCollection,
+      openCreateCollectionAndSelect: store.openCreateCollectionAndSelect,
+      openEditCollection: store.openEditCollection,
+      openCreateProject: store.openCreateProject,
+      openCreateProjectAndSelect: store.openCreateProjectAndSelect,
+      openEditProject: store.openEditProject,
+      openCreateSource: store.openCreateSource,
+      openCreateSourceAndSelect: store.openCreateSourceAndSelect,
+      openEditSource: store.openEditSource,
+      openCreateTask: store.openCreateTask,
+      openEditTask: store.openEditTask,
+    };
+  }, [collections, projects, sources]);
 
   return (
     <VaultActionsContext.Provider value={value}>
       {children}
-
-      <LinkFormModal
-        open={linkModalOpen}
-        onOpenChange={setLinkModalOpen}
-        collections={collections}
-        sources={sources}
-        editingLink={editingLink}
-        defaultCollectionId={defaultCollectionId}
-        quickMode={linkQuickMode}
-        existingLinks={linksRes?.data}
-        onOpenExistingLink={existing => {
-          setEditingLink(existing);
-          setLinkQuickMode(false);
-          setDefaultCollectionId(existing.collectionId);
-          setLinkModalOpen(true);
-        }}
-        onSuccess={linkCreatedCb.fn}
-      />
-
-      <NotesModal open={notesModalOpen} onOpenChange={setNotesModalOpen} link={notesLink} />
-
-      <VideoPlayerModal open={videoModalOpen} onOpenChange={setVideoModalOpen} link={playingLink} />
-
-      <CollectionFormModal
-        open={collectionModalOpen}
-        onOpenChange={setCollectionModalOpen}
-        editingCollection={editingCollection}
-        onSuccess={collectionCreatedCb.fn}
-      />
-
-      <ProjectFormModal
-        open={projectModalOpen}
-        onOpenChange={setProjectModalOpen}
-        editingProject={editingProject}
-        onSuccess={projectCreatedCb.fn}
-      />
-
-      <SourceFormModal
-        open={sourceModalOpen}
-        onOpenChange={setSourceModalOpen}
-        editingSource={editingSource}
-        onSuccess={sourceCreatedCb.fn}
-      />
-
-      <TaskFormModal
-        open={taskModalOpen}
-        onOpenChange={setTaskModalOpen}
-        links={links}
-        projects={projects}
-        editingTask={editingTask}
-        defaultLinkId={defaultTaskLinkId}
-        defaultProjectId={defaultTaskProjectId}
-        defaultStatus={defaultTaskStatus}
-      />
+      <VaultModals collections={collections} projects={projects} sources={sources} links={links} />
     </VaultActionsContext.Provider>
   );
 }

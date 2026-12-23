@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { Collection, SavedLink } from '@/types';
+import type { Collection, SavedLink, Source } from '@/types';
 import { ApiError } from '@/hooks/api/use-api';
 
 const mockCreateLink = vi.fn();
@@ -35,6 +35,19 @@ const mockCollection: Collection = {
   updatedAt: '2026-12-01T00:00:00.000Z',
   itemCount: 1,
   sourceCounts: { video: 1, post: 0, reading: 0 },
+};
+
+const mockSource: Source = {
+  id: '550e8400-e29b-41d4-a716-446655440003',
+  userId: '550e8400-e29b-41d4-a716-446655440000',
+  name: 'Instagram',
+  sourceType: null,
+  domains: 'instagram.com',
+  icon: 'Camera',
+  color: '#E1306C',
+  linkCount: 1,
+  createdAt: '2026-12-01T00:00:00.000Z',
+  updatedAt: '2026-12-01T00:00:00.000Z',
 };
 
 const existingLink: SavedLink = {
@@ -168,6 +181,7 @@ describe('LinkFormModal duplicate URL redirect to edit', () => {
           open
           onOpenChange={vi.fn()}
           collections={[mockCollection]}
+          sources={[mockSource]}
           existingLinks={[]}
           onOpenExistingLink={onOpenExistingLink}
         />
