@@ -212,9 +212,16 @@ describe('DashboardClient', () => {
     expect(linkTitle.parentElement?.className).toContain('flex-1');
   });
 
-  it('displays project metrics, prioritized projects card, and task project badge', () => {
+  it('displays project progress chart and task status chart with real links', () => {
+    const chartTasks: Task[] = [
+      mockTask,
+      { ...mockTask, id: 'task-2', status: 'at_risk', priority: 'high' },
+      { ...mockTask, id: 'task-3', status: 'done', priority: 'low' },
+      { ...mockTask, id: 'task-4', status: 'done', priority: 'medium' },
+    ];
+
     render(
-      <DashboardClient data={mockDashboardData} allLinks={[mockLink]} allTasks={[mockTask]} />
+      <DashboardClient data={mockDashboardData} allLinks={[mockLink]} allTasks={chartTasks} />
     );
 
     expect(screen.getByRole('link', { name: /projects\s*2\s*2 active/i })).toHaveAttribute(
@@ -225,20 +232,31 @@ describe('DashboardClient', () => {
     const projectsCard = screen
       .getByRole('heading', { name: 'Projects' })
       .closest('.rounded-xl') as HTMLElement;
-    const projectRowLink = within(projectsCard).getByRole('link', {
-      name: /Q4 Knowledge Sprint/i,
+    expect(within(projectsCard).getByText('50%', { selector: 'p' })).toBeInTheDocument();
+    expect(within(projectsCard).getByText('2/4 tasks')).toBeInTheDocument();
+    expect(within(projectsCard).getByText('Overdue tasks')).toBeInTheDocument();
+    const projectBarLink = within(projectsCard).getByRole('link', {
+      name: /Q4 Knowledge Sprint: 2\/4 tasks \(50%\) · 1 overdue/i,
     });
-    expect(projectRowLink).toHaveAttribute('href', '/projects/proj-1');
-    expect(projectRowLink).toHaveTextContent('2/4 tasks');
-    expect(projectRowLink).toHaveTextContent('50%');
-    expect(projectRowLink).toHaveTextContent('1 overdue');
+    expect(projectBarLink).toHaveAttribute('href', '/projects/proj-1');
 
-    // Task in Action Queue links to its non-default project
+    // Action Queue renders status distribution bars linking to status pages
     const actionCard = screen
       .getByRole('heading', { name: 'Action Queue' })
       .closest('.rounded-xl') as HTMLElement;
-    const taskProjectLink = within(actionCard).getByRole('link', { name: 'Q4 Knowledge Sprint' });
-    expect(taskProjectLink).toHaveAttribute('href', '/projects/proj-1');
+    expect(within(actionCard).getByText('Open tasks')).toBeInTheDocument();
+    expect(within(actionCard).getByText('Completed')).toBeInTheDocument();
+    expect(within(actionCard).getByText('At risk')).toBeInTheDocument();
+
+    expect(
+      within(actionCard).getByRole('link', { name: /In Progress: 1 task \(25%\)/i })
+    ).toHaveAttribute('href', '/tasks/status/in_progress');
+    expect(
+      within(actionCard).getByRole('link', { name: /At Risk: 1 task \(25%\)/i })
+    ).toHaveAttribute('href', '/tasks/status/at_risk');
+    expect(
+      within(actionCard).getByRole('link', { name: /Done: 2 tasks \(50%\)/i })
+    ).toHaveAttribute('href', '/tasks/status/done');
   });
 
   it('switches cleanly between Collections and Top Sources inside Collections & Sources', () => {
@@ -301,7 +319,7 @@ describe('DashboardClient', () => {
     expect(mockOpenCreateTask).toHaveBeenCalledTimes(1);
   });
 
-  it('caps all 4 dashboard cards at 4 entries and locks card heights for both empty and overflowing data', () => {
+  it('keeps fixed card heights across full and empty states and caps overflow cleanly', () => {
     const manyLinks = Array.from({ length: 6 }, (_, i) => ({
       ...mockLink,
       id: `link-${i}`,
@@ -312,7 +330,7 @@ describe('DashboardClient', () => {
       id: `task-${i}`,
       title: `Task item ${i}`,
     }));
-    const manyProjects = Array.from({ length: 6 }, (_, i) => ({
+    const manyProjects = Array.from({ length: 8 }, (_, i) => ({
       ...mockProject,
       id: `proj-${i}`,
       name: `Project ${i}`,
@@ -354,28 +372,25 @@ describe('DashboardClient', () => {
     expect(projectsCard.className).toContain('h-93');
     expect(libraryCard.className).toContain('h-93');
 
-    // Strictly capped at 4 visible items with quiet overflow link
+    // Unchanged list cards stay strictly capped at 4 visible items
     expect(within(recentCard).queryByText('Link item 4')).not.toBeInTheDocument();
     expect(within(recentCard).getByRole('link', { name: /\+2 more in Library/i })).toHaveAttribute(
       'href',
       '/library'
-    );
-    expect(within(actionCard).queryByText('Task item 4')).not.toBeInTheDocument();
-    expect(within(actionCard).getByRole('link', { name: /\+2 more open tasks/i })).toHaveAttribute(
-      'href',
-      '/tasks'
-    );
-    expect(within(projectsCard).queryByText('Project 4')).not.toBeInTheDocument();
-    expect(within(projectsCard).getByRole('link', { name: /\+2 more projects/i })).toHaveAttribute(
-      'href',
-      '/projects'
     );
     expect(within(libraryCard).queryByText('Collection 4')).not.toBeInTheDocument();
     expect(
       within(libraryCard).getByRole('link', { name: /\+2 more collections/i })
     ).toHaveAttribute('href', '/collections');
 
-    // Empty state retains exact same fixed heights
+    // Projects chart caps visible bars at 6 with quiet overflow link
+    expect(within(projectsCard).queryByText('Project 6')).not.toBeInTheDocument();
+    expect(within(projectsCard).getByRole('link', { name: '+2 more' })).toHaveAttribute(
+      'href',
+      '/projects'
+    );
+
+    // Empty state retains exact same fixed heights and shows empty placeholders
     const emptyData: DashboardData = {
       ...mockDashboardData,
       stats: {
@@ -407,5 +422,7 @@ describe('DashboardClient', () => {
       screen.getByRole('heading', { name: 'Collections & Sources' }).closest('.rounded-xl')
         ?.className
     ).toContain('h-93');
+    expect(screen.getByText('All caught up')).toBeInTheDocument();
+    expect(screen.getByText('No projects yet')).toBeInTheDocument();
   });
 });
